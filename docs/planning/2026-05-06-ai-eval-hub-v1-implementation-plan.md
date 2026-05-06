@@ -1697,7 +1697,7 @@ const SEED = [
     pricing_url: "https://qoder.com/pricing", parser: "glm-air" },
   { slug: "trae", name_zh: "Trae（字节）", name_en: "Trae (ByteDance)", category: "integrated_tool" as const, country: "CN",
     pricing_url: "https://www.trae.ai/pricing", parser: "glm-air" },
-  { slug: "comate", name_zh: "百度 Comate", name_en: "Baidu Comate", category: "integrated_tool" as const, country: "CN",
+  { slug: "baidu-comate", name_zh: "百度 Comate", name_en: "Baidu Comate", category: "integrated_tool" as const, country: "CN",
     pricing_url: "https://comate.baidu.com/pricing", parser: "glm-air" },
 
   // 云厂商 Coding Plan
@@ -3121,4 +3121,2411 @@ git commit -m "feat(ui): responsive layout for calculator"
 - [ ] 暗色模式 + 中英切换正常
 - [ ] 移动端断点正常
 
-<!-- PLAN-CONTINUES -->
+---
+
+## Phase 4 · W4 · Scraper（管道 + 6 家 adapter）
+
+里程碑：Vercel Cron 跑通至少 1 周，每天自动抓 6 家厂商，diff/审批分流正常。
+
+### Task 27: Playwright 封装
+
+**Files:**
+- Create: `lib/scraper/playwright.ts`
+
+- [ ] **Step 1: 安装**
+
+```bash
+pnpm add playwright
+pnpm dlx playwright install chromium
+```
+
+- [ ] **Step 2: 写封装**
+
+`lib/scraper/playwright.ts`：
+
+```ts
+import { chromium, type Browser, type Page } from "playwright";
+
+const UA_LIST = [
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121 Safari/537.36",
+];
+
+export type FetchOptions = {
+  url: string;
+  selector?: string;
+  waitFor?: "networkidle" | "domcontentloaded" | "load";
+  timeoutMs?: number;
+};
+
+export async function fetchPage(opts: FetchOptions, retries = 2): Promise<{ html: string; finalUrl: string }> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    let browser: Browser | undefined;
+    try {
+      browser = await chromium.launch({ headless: true });
+      const context = await browser.newContext({
+        userAgent: UA_LIST[attempt % UA_LIST.length],
+        viewport: { width: 1280, height: 900 },
+      });
+      const page: Page = await context.newPage();
+      await page.goto(opts.url, {
+        waitUntil: opts.waitFor ?? "networkidle",
+        timeout: opts.timeoutMs ?? 30000,
+      });
+      const html = opts.selector
+        ? (await page.locator(opts.selector).innerHTML().catch(() => page.content()))
+        : await page.content();
+      const finalUrl = page.url();
+      await browser.close();
+      return { html, finalUrl };
+    } catch (e) {
+      lastErr = e;
+      if (browser) await browser.close().catch(() => {});
+      const backoff = 1000 * Math.pow(2, attempt);
+      await new Promise((r) => setTimeout(r, backoff));
+    }
+  }
+  throw lastErr;
+}
+```
+
+- [ ] **Step 3: 提交**
+
+```bash
+git add lib/scraper/playwright.ts package.json
+git commit -m "feat(scraper): playwright wrapper with retry + UA rotation"
+```
+
+---
+
+### Task 28: extractRelevant（HTML 清洁）
+
+**Files:**
+- Create: `lib/scraper/extract.ts`, `tests/unit/scraper/extract.test.ts`
+
+- [ ] **Step 1: 写测试**
+
+`tests/unit/scraper/extract.test.ts`：
+
+```ts
+import { describe, it, expect } from "vitest";
+import { extractRelevant } from "@/lib/scraper/extract";
+
+describe("extractRelevant", () => {
+  it("strips nav/footer/aside/script", () => {
+    const html = `
+      <html><body>
+        <nav>NAV CONTENT</nav>
+        <header>HEAD</header>
+        <main><h1>Pricing</h1><table><tr><td>$25</td></tr></table></main>
+        <aside>SIDEBAR</aside>
+        <footer>FOOTER</footer>
+        <script>alert(1)</script>
+      </body></html>
+    `;
+    const out = extractRelevant(html);
+    expect(out).toContain("Pricing");
+    expect(out).toContain("$25");
+    expect(out).not.toContain("NAV CONTENT");
+    expect(out).not.toContain("FOOTER");
+    expect(out).not.toContain("alert");
+  });
+
+  it("returns body when no main tag", () => {
+    const html = `<html><body><div>price $99</div></body></html>`;
+    expect(extractRelevant(html)).toContain("$99");
+  });
+
+  it("trims whitespace", () => {
+    const out = extractRelevant("<main>   x   </main>");
+    expect(out.length).toBeLessThan(20);
+  });
+});
+```
+
+- [ ] **Step 2: 跑测试，fail**
+
+```bash
+pnpm test tests/unit/scraper/extract.test.ts
+```
+
+- [ ] **Step 3: 实现**
+
+`lib/scraper/extract.ts`：
+
+```ts
+import * as cheerio from "cheerio";
+
+export function extractRelevant(html: string): string {
+  const $ = cheerio.load(html);
+  $("nav, header, footer, aside, script, style, noscript, iframe").remove();
+  const main = $("main").first();
+  const target = main.length ? main : $("body");
+  return target.text().replace(/\s+/g, " ").trim();
+}
+```
+
+- [ ] **Step 4: 安装 cheerio**
+
+```bash
+pnpm add cheerio
+```
+
+- [ ] **Step 5: 跑测试**
+
+```bash
+pnpm test tests/unit/scraper/extract.test.ts
+```
+
+期望：3 pass。
+
+- [ ] **Step 6: 提交**
+
+```bash
+git add lib/scraper/extract.ts tests/unit/scraper/extract.test.ts package.json
+git commit -m "feat(scraper): extractRelevant strips chrome and returns main text"
+```
+
+---
+
+### Task 29: LLM 解析（Haiku 4.5 / GLM-Air 路由）
+
+**Files:**
+- Create: `lib/scraper/llm-parse.ts`, `tests/unit/scraper/llm-parse.test.ts`
+
+- [ ] **Step 1: 安装 SDK**
+
+```bash
+pnpm add @anthropic-ai/sdk
+# 智谱 SDK：以 fetch 直连其 OpenAI-兼容 endpoint
+```
+
+- [ ] **Step 2: 写 LLM parse 模块**
+
+`lib/scraper/llm-parse.ts`：
+
+```ts
+import Anthropic from "@anthropic-ai/sdk";
+import { z } from "zod";
+
+const SYSTEM_PROMPT = `你是一个把厂商定价页面转换为结构化 JSON 的解析器。
+输出 JSON 格式严格遵循以下 schema：
+
+{
+  "billing_model": "per_token" | "per_seat_subscription" | "coding_plan_quota" | "hybrid",
+  "currency": "USD" | "CNY" | "...",
+  "data": { ... 按 billing_model 不同 }
+}
+
+per_token data:
+  { "models": [{ "model": "...", "input": <number>, "output": <number>, "cache_read": <number?>, "unit": "USD/1M tokens" | "CNY/1M tokens" }] }
+
+per_seat_subscription data:
+  { "monthly_per_seat": <number>, "yearly_per_seat": <number?>, "currency": "...", "included_quota": "..." }
+
+coding_plan_quota data:
+  { "monthly_price": <number>, "included_tokens": <number>, "overage_per_million": <number>, "currency": "...", "seats_per_plan": <number> }
+
+只输出合法 JSON，不要任何 markdown 包裹或多余文字。
+如果页面没有清晰的定价信息，输出 { "error": "no pricing found" }。`;
+
+export async function parsePricingViaAnthropic(text: string, vendorSlug: string): Promise<{ jsonb: unknown; tokens: { input: number; output: number } }> {
+  const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY! });
+  const msg = await anthropic.messages.create({
+    model: "claude-haiku-4-5-20251001",
+    max_tokens: 2000,
+    system: SYSTEM_PROMPT,
+    messages: [{
+      role: "user",
+      content: `厂商: ${vendorSlug}\n\n页面文本（已清洁）:\n${text.slice(0, 30000)}`,
+    }],
+  });
+  const out = msg.content[0].type === "text" ? msg.content[0].text : "";
+  const cleaned = out.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+  return {
+    jsonb: JSON.parse(cleaned),
+    tokens: { input: msg.usage.input_tokens, output: msg.usage.output_tokens },
+  };
+}
+
+export async function parsePricingViaZhipu(text: string, vendorSlug: string): Promise<{ jsonb: unknown; tokens: { input: number; output: number } }> {
+  const res = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+    method: "POST",
+    headers: {
+      "Authorization": `Bearer ${process.env.ZHIPU_API_KEY!}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "glm-4-air",
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: `厂商: ${vendorSlug}\n\n页面文本:\n${text.slice(0, 30000)}` },
+      ],
+      temperature: 0.0,
+      max_tokens: 2000,
+    }),
+  });
+  if (!res.ok) throw new Error(`zhipu api ${res.status}: ${await res.text()}`);
+  const data = await res.json();
+  const out = data.choices[0].message.content;
+  const cleaned = out.replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
+  return {
+    jsonb: JSON.parse(cleaned),
+    tokens: { input: data.usage.prompt_tokens, output: data.usage.completion_tokens },
+  };
+}
+
+export async function parsePricing(
+  text: string,
+  vendorSlug: string,
+  preferredModel: string,
+): Promise<{ jsonb: unknown; tokens: { input: number; output: number }; model: string }> {
+  if (preferredModel === "glm-air") {
+    const r = await parsePricingViaZhipu(text, vendorSlug);
+    return { ...r, model: "glm-4-air" };
+  }
+  const r = await parsePricingViaAnthropic(text, vendorSlug);
+  return { ...r, model: "claude-haiku-4-5" };
+}
+```
+
+- [ ] **Step 3: 单测（mock fetch）**
+
+`tests/unit/scraper/llm-parse.test.ts`：
+
+```ts
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+describe("parsePricing routing", () => {
+  beforeEach(() => {
+    vi.resetModules();
+    process.env.ANTHROPIC_API_KEY = "x";
+    process.env.ZHIPU_API_KEY = "x";
+  });
+  it("routes to zhipu when preferredModel = glm-air", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        choices: [{ message: { content: '{"billing_model":"per_token","currency":"CNY","data":{"models":[{"model":"x","input":1,"output":3,"unit":"CNY/1M tokens"}]}}' } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      }),
+    }) as any;
+    const { parsePricing } = await import("@/lib/scraper/llm-parse");
+    const r = await parsePricing("text", "kimi", "glm-air");
+    expect(r.model).toBe("glm-4-air");
+    expect((r.jsonb as any).billing_model).toBe("per_token");
+  });
+});
+```
+
+- [ ] **Step 4: 跑测试**
+
+```bash
+pnpm test tests/unit/scraper/llm-parse.test.ts
+```
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add lib/scraper/llm-parse.ts tests/unit/scraper/llm-parse.test.ts package.json
+git commit -m "feat(scraper): LLM parser with Haiku/GLM-Air routing"
+```
+
+---
+
+### Task 30: diff 工具
+
+**Files:**
+- Create: `lib/scraper/diff.ts`, `tests/unit/scraper/diff.test.ts`
+
+- [ ] **Step 1: 写测试**
+
+`tests/unit/scraper/diff.test.ts`：
+
+```ts
+import { describe, it, expect } from "vitest";
+import { diffPricing, maxPctChange } from "@/lib/scraper/diff";
+
+describe("diffPricing per_token", () => {
+  it("detects price changes", () => {
+    const before = { billing_model: "per_token", data: { models: [{ model: "x", input: 25, output: 75, unit: "USD/1M tokens" }] } };
+    const after = { billing_model: "per_token", data: { models: [{ model: "x", input: 22, output: 66, unit: "USD/1M tokens" }] } };
+    const d = diffPricing(before as any, after as any);
+    expect(d.changes.length).toBe(2);
+    expect(d.changes[0].pct).toBeCloseTo(-12, 0);
+  });
+
+  it("flags new model", () => {
+    const before = { billing_model: "per_token", data: { models: [{ model: "x", input: 1, output: 1, unit: "USD/1M tokens" }] } };
+    const after = { billing_model: "per_token", data: { models: [
+      { model: "x", input: 1, output: 1, unit: "USD/1M tokens" },
+      { model: "y", input: 5, output: 5, unit: "USD/1M tokens" },
+    ] } };
+    const d = diffPricing(before as any, after as any);
+    expect(d.added.includes("y")).toBe(true);
+  });
+
+  it("returns empty diff when identical", () => {
+    const same = { billing_model: "per_token", data: { models: [{ model: "x", input: 1, output: 1, unit: "USD/1M tokens" }] } };
+    const d = diffPricing(same as any, same as any);
+    expect(d.changes.length).toBe(0);
+    expect(d.added.length).toBe(0);
+    expect(d.removed.length).toBe(0);
+  });
+});
+
+describe("maxPctChange", () => {
+  it("returns max abs pct", () => {
+    expect(maxPctChange({
+      changes: [{ field: "input", old: 10, new: 9, pct: -10 }, { field: "output", old: 100, new: 120, pct: 20 }],
+      added: [], removed: [],
+    })).toBe(20);
+  });
+  it("returns Infinity for added/removed", () => {
+    expect(maxPctChange({ changes: [], added: ["x"], removed: [] })).toBe(Infinity);
+  });
+});
+```
+
+- [ ] **Step 2: 跑测试，fail**
+
+```bash
+pnpm test tests/unit/scraper/diff.test.ts
+```
+
+- [ ] **Step 3: 实现**
+
+`lib/scraper/diff.ts`：
+
+```ts
+type PerTokenJsonb = {
+  billing_model: "per_token";
+  data: { models: Array<{ model: string; input: number; output: number; cache_read?: number; unit: string }> };
+};
+
+type SeatJsonb = {
+  billing_model: "per_seat_subscription";
+  data: { monthly_per_seat: number; yearly_per_seat?: number; currency: string; included_quota: string | number };
+};
+
+export type DiffResult = {
+  changes: Array<{ field: string; old: number; new: number; pct: number }>;
+  added: string[];
+  removed: string[];
+};
+
+export function diffPricing(before: any, after: any): DiffResult {
+  if (before.billing_model !== after.billing_model) {
+    return { changes: [], added: ["billing_model_changed"], removed: [] };
+  }
+  if (before.billing_model === "per_token") return diffPerToken(before, after);
+  if (before.billing_model === "per_seat_subscription") return diffPerSeat(before, after);
+  // 其它 billing_model 简化：仅做 stringify 比较
+  const same = JSON.stringify(before) === JSON.stringify(after);
+  return same
+    ? { changes: [], added: [], removed: [] }
+    : { changes: [{ field: "pricing_jsonb", old: 0, new: 0, pct: Infinity }], added: [], removed: [] };
+}
+
+function diffPerToken(b: PerTokenJsonb, a: PerTokenJsonb): DiffResult {
+  const beforeMap = new Map(b.data.models.map((m) => [m.model, m]));
+  const afterMap = new Map(a.data.models.map((m) => [m.model, m]));
+  const changes: DiffResult["changes"] = [];
+  const added: string[] = [];
+  const removed: string[] = [];
+
+  for (const [name, m] of afterMap) {
+    if (!beforeMap.has(name)) { added.push(name); continue; }
+    const old = beforeMap.get(name)!;
+    for (const f of ["input", "output", "cache_read"] as const) {
+      const o = (old as any)[f]; const n = (m as any)[f];
+      if (typeof o === "number" && typeof n === "number" && o !== n) {
+        changes.push({ field: `${name}.${f}`, old: o, new: n, pct: ((n - o) / o) * 100 });
+      }
+    }
+  }
+  for (const name of beforeMap.keys()) {
+    if (!afterMap.has(name)) removed.push(name);
+  }
+  return { changes, added, removed };
+}
+
+function diffPerSeat(b: SeatJsonb, a: SeatJsonb): DiffResult {
+  const changes: DiffResult["changes"] = [];
+  if (b.data.monthly_per_seat !== a.data.monthly_per_seat) {
+    changes.push({
+      field: "monthly_per_seat",
+      old: b.data.monthly_per_seat, new: a.data.monthly_per_seat,
+      pct: ((a.data.monthly_per_seat - b.data.monthly_per_seat) / b.data.monthly_per_seat) * 100,
+    });
+  }
+  return { changes, added: [], removed: [] };
+}
+
+export function maxPctChange(d: DiffResult): number {
+  if (d.added.length || d.removed.length) return Infinity;
+  if (!d.changes.length) return 0;
+  return Math.max(...d.changes.map((c) => Math.abs(c.pct)));
+}
+```
+
+- [ ] **Step 4: 跑测试**
+
+```bash
+pnpm test tests/unit/scraper/diff.test.ts
+```
+
+期望：4 pass。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add lib/scraper/diff.ts tests/unit/scraper/diff.test.ts
+git commit -m "feat(scraper): diff util for pricing_jsonb with maxPctChange"
+```
+
+---
+
+### Task 31: Approval 规则 + Sanity check
+
+**Files:**
+- Create: `lib/scraper/approval.ts`, `lib/scraper/sanity.ts`, `tests/unit/scraper/approval.test.ts`, `tests/unit/scraper/sanity.test.ts`
+
+- [ ] **Step 1: 写 approval 测试**
+
+`tests/unit/scraper/approval.test.ts`：
+
+```ts
+import { describe, it, expect } from "vitest";
+import { decideApproval } from "@/lib/scraper/approval";
+
+describe("decideApproval", () => {
+  it("auto when < 5%", () => {
+    expect(decideApproval({ changes: [{ field: "x", old: 100, new: 103, pct: 3 }], added: [], removed: [] })).toBe("auto_approved");
+  });
+  it("pending when ≥ 5%", () => {
+    expect(decideApproval({ changes: [{ field: "x", old: 100, new: 95, pct: -5 }], added: [], removed: [] })).toBe("pending");
+  });
+  it("pending when added", () => {
+    expect(decideApproval({ changes: [], added: ["new-plan"], removed: [] })).toBe("pending");
+  });
+  it("pending when removed", () => {
+    expect(decideApproval({ changes: [], added: [], removed: ["old-plan"] })).toBe("pending");
+  });
+  it("auto when no diff", () => {
+    expect(decideApproval({ changes: [], added: [], removed: [] })).toBe("auto_approved");
+  });
+});
+```
+
+- [ ] **Step 2: 实现 approval**
+
+`lib/scraper/approval.ts`：
+
+```ts
+import type { DiffResult } from "./diff";
+import { maxPctChange } from "./diff";
+
+export const APPROVAL_PCT_THRESHOLD = 5;
+
+export function decideApproval(diff: DiffResult): "auto_approved" | "pending" {
+  if (diff.added.length > 0 || diff.removed.length > 0) return "pending";
+  const max = maxPctChange(diff);
+  return max < APPROVAL_PCT_THRESHOLD ? "auto_approved" : "pending";
+}
+```
+
+- [ ] **Step 3: 跑 approval 测试**
+
+```bash
+pnpm test tests/unit/scraper/approval.test.ts
+```
+
+期望：5 pass。
+
+- [ ] **Step 4: 写 sanity 测试**
+
+`tests/unit/scraper/sanity.test.ts`：
+
+```ts
+import { describe, it, expect } from "vitest";
+import { sanityCheck } from "@/lib/scraper/sanity";
+
+describe("sanityCheck per_token", () => {
+  const prev = { billing_model: "per_token", data: { models: [{ model: "x", input: 25, output: 75, unit: "USD/1M tokens" }] } };
+
+  it("rejects negative price", () => {
+    const cur = { billing_model: "per_token", data: { models: [{ model: "x", input: -1, output: 75, unit: "USD/1M tokens" }] } };
+    expect(sanityCheck(cur as any, prev as any).ok).toBe(false);
+  });
+
+  it("rejects 100x spike", () => {
+    const cur = { billing_model: "per_token", data: { models: [{ model: "x", input: 2500, output: 75, unit: "USD/1M tokens" }] } };
+    expect(sanityCheck(cur as any, prev as any).ok).toBe(false);
+  });
+
+  it("accepts normal change", () => {
+    const cur = { billing_model: "per_token", data: { models: [{ model: "x", input: 22, output: 66, unit: "USD/1M tokens" }] } };
+    expect(sanityCheck(cur as any, prev as any).ok).toBe(true);
+  });
+
+  it("rejects per_seat > $10000", () => {
+    const cur = { billing_model: "per_seat_subscription", data: { monthly_per_seat: 12000, currency: "USD", included_quota: "x" } };
+    expect(sanityCheck(cur as any, null).ok).toBe(false);
+  });
+});
+```
+
+- [ ] **Step 5: 实现 sanity**
+
+`lib/scraper/sanity.ts`：
+
+```ts
+type SanityResult = { ok: true } | { ok: false; reason: string };
+
+export function sanityCheck(current: any, previous: any | null): SanityResult {
+  if (current.billing_model === "per_token") {
+    for (const m of current.data.models ?? []) {
+      if (m.input <= 0 || m.output <= 0) return { ok: false, reason: `${m.model}: non-positive price` };
+      if (previous?.billing_model === "per_token") {
+        const prevModel = (previous.data.models ?? []).find((p: any) => p.model === m.model);
+        if (prevModel) {
+          if (m.input > prevModel.input * 100) return { ok: false, reason: `${m.model}: input price 100x spike` };
+          if (m.output > prevModel.output * 100) return { ok: false, reason: `${m.model}: output price 100x spike` };
+        }
+      }
+    }
+    return { ok: true };
+  }
+  if (current.billing_model === "per_seat_subscription") {
+    if (current.data.monthly_per_seat > 10000) return { ok: false, reason: "monthly_per_seat > $10000" };
+    if (current.data.monthly_per_seat <= 0) return { ok: false, reason: "non-positive monthly_per_seat" };
+    return { ok: true };
+  }
+  if (current.billing_model === "coding_plan_quota") {
+    if (current.data.monthly_price <= 0 || current.data.included_tokens <= 0) {
+      return { ok: false, reason: "non-positive price/tokens" };
+    }
+    return { ok: true };
+  }
+  return { ok: true };
+}
+```
+
+- [ ] **Step 6: 跑 sanity 测试**
+
+```bash
+pnpm test tests/unit/scraper/sanity.test.ts
+```
+
+期望：4 pass。
+
+- [ ] **Step 7: 提交**
+
+```bash
+git add lib/scraper/approval.ts lib/scraper/sanity.ts tests/unit/scraper/approval.test.ts tests/unit/scraper/sanity.test.ts
+git commit -m "feat(scraper): approval threshold + sanity check"
+```
+
+---
+
+### Task 32: Scraper pipeline 串联
+
+**Files:**
+- Create: `lib/scraper/pipeline.ts`, `lib/scraper/index.ts`
+
+- [ ] **Step 1: 写 pipeline**
+
+`lib/scraper/pipeline.ts`：
+
+```ts
+import type { vendors } from "@/lib/db/schema";
+import { fetchPage } from "./playwright";
+import { extractRelevant } from "./extract";
+import { parsePricing } from "./llm-parse";
+import { diffPricing } from "./diff";
+import { decideApproval } from "./approval";
+import { sanityCheck } from "./sanity";
+import { insertScrapeRun, finalizeScrapeRun } from "@/lib/db/queries/scrape-runs";
+import { getCurrentPlanByProduct, insertPricingPlan } from "@/lib/db/queries/pricing-plans";
+import { insertPricePoint, getLatestPoint } from "@/lib/db/queries/price-points";
+import { listProductsByVendor } from "@/lib/db/queries/products";
+import { db } from "@/lib/db/client";
+import { pricingPlans } from "@/lib/db/schema";
+import { eq, and } from "drizzle-orm";
+
+export async function runVendorPipeline(vendor: typeof vendors.$inferSelect) {
+  const run = await insertScrapeRun({
+    vendorId: vendor.id, url: vendor.pricingUrl ?? "", status: "success",
+  });
+
+  try {
+    if (!vendor.pricingUrl) throw new Error("no pricing_url");
+    const { html } = await fetchPage({ url: vendor.pricingUrl });
+    const text = extractRelevant(html);
+    const parsed = await parsePricing(text, vendor.slug, vendor.preferredParserModel);
+
+    if ((parsed.jsonb as any).error) {
+      await finalizeScrapeRun(run.id, {
+        status: "parse_error", errorMessage: (parsed.jsonb as any).error,
+        llmModelUsed: parsed.model, llmInputTokens: parsed.tokens.input, llmOutputTokens: parsed.tokens.output,
+      });
+      return;
+    }
+
+    const products = await listProductsByVendor(vendor.id);
+    if (products.length === 0) {
+      await finalizeScrapeRun(run.id, { status: "schema_mismatch", errorMessage: "no products defined for vendor" });
+      return;
+    }
+
+    const product = products[0];
+    const planSlug = (parsed.jsonb as any).billing_model;
+    const previousPlan = await getCurrentPlanByProduct(product.id, planSlug);
+    const previousPoint = previousPlan ? await getLatestPoint(previousPlan.id) : null;
+
+    const sanity = sanityCheck(parsed.jsonb, previousPoint?.pricingJsonb ?? null);
+    if (!sanity.ok) {
+      await finalizeScrapeRun(run.id, { status: "anomaly", errorMessage: sanity.reason,
+        llmModelUsed: parsed.model, llmInputTokens: parsed.tokens.input, llmOutputTokens: parsed.tokens.output });
+      return;
+    }
+
+    const diff = previousPoint
+      ? diffPricing(previousPoint.pricingJsonb, parsed.jsonb)
+      : { changes: [], added: ["initial"], removed: [] };
+    const approval = decideApproval(diff);
+    const changesDetected = diff.changes.length + diff.added.length + diff.removed.length > 0;
+
+    if (previousPlan && approval === "auto_approved" && changesDetected) {
+      await db.update(pricingPlans)
+        .set({ isCurrent: false, effectiveTo: new Date().toISOString().slice(0, 10) })
+        .where(and(eq(pricingPlans.id, previousPlan.id)));
+    }
+
+    const newPlan = previousPlan && !changesDetected
+      ? previousPlan
+      : await insertPricingPlan({
+          productId: product.id,
+          slug: planSlug,
+          name: previousPlan?.name ?? `Auto-imported ${planSlug}`,
+          billingModel: (parsed.jsonb as any).billing_model,
+          pricingJsonb: parsed.jsonb,
+          currency: (parsed.jsonb as any).currency ?? (parsed.jsonb as any).data?.currency ?? "USD",
+          effectiveFrom: new Date().toISOString().slice(0, 10),
+          isCurrent: approval === "auto_approved",
+          source: "auto_scrape",
+          sourceUrl: vendor.pricingUrl,
+          sourceScrapeRunId: run.id,
+          approvalStatus: approval,
+        });
+
+    await insertPricePoint({
+      pricingPlanId: newPlan.id,
+      pricingJsonb: parsed.jsonb,
+      diffFromPrev: diff,
+      scrapeRunId: run.id,
+    });
+
+    await finalizeScrapeRun(run.id, {
+      status: "success",
+      llmModelUsed: parsed.model,
+      llmInputTokens: parsed.tokens.input, llmOutputTokens: parsed.tokens.output,
+      changesDetected,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const status = msg.includes("captcha") ? "captcha"
+      : msg.includes("JSON") || msg.includes("schema") ? "schema_mismatch"
+      : "network_error";
+    await finalizeScrapeRun(run.id, { status, errorMessage: msg });
+  }
+}
+```
+
+- [ ] **Step 2: 写 index**
+
+`lib/scraper/index.ts`：
+
+```ts
+import { listActiveVendors } from "@/lib/db/queries/vendors";
+import { runVendorPipeline } from "./pipeline";
+import { adapters } from "./vendors";
+
+export async function runDailyScrape() {
+  const vendors = await listActiveVendors();
+  const results: Array<{ vendor: string; ok: boolean; error?: string }> = [];
+
+  // 顺序跑，每家间隔 5s（避免被限流）
+  for (const v of vendors) {
+    try {
+      const adapter = adapters[v.slug];
+      if (adapter && typeof adapter.runPipeline === "function") {
+        await adapter.runPipeline(v);
+      } else {
+        await runVendorPipeline(v);
+      }
+      results.push({ vendor: v.slug, ok: true });
+    } catch (e) {
+      results.push({ vendor: v.slug, ok: false, error: String(e) });
+    }
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  return results;
+}
+```
+
+- [ ] **Step 3: 创建 vendors 占位**
+
+`lib/scraper/vendors/index.ts`：
+
+```ts
+// 各厂商 adapter 会在 Task 33 / Task 38 加入这个 map；Task 32 阶段先空着
+export const adapters: Record<string, { runPipeline: (v: any) => Promise<void> }> = {};
+```
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add lib/scraper/pipeline.ts lib/scraper/index.ts lib/scraper/vendors/index.ts
+git commit -m "feat(scraper): pipeline orchestration with adapter fallback"
+```
+
+---
+
+### Task 33: 6 家 vendor adapter（W4 范围）
+
+**Files:**
+- Create: `lib/scraper/vendors/anthropic.ts`, `lib/scraper/vendors/openai.ts`, `lib/scraper/vendors/deepseek.ts`, `lib/scraper/vendors/openrouter.ts`, `lib/scraper/vendors/alibaba-bailian.ts`, `lib/scraper/vendors/kimi.ts`
+- Modify: `lib/scraper/vendors/index.ts`
+
+**为什么需要适配**：默认管道用 Playwright + LLM 解析。少数家有特殊情况：登录限制（Anthropic）、表格结构（阿里）、官方 API（OpenRouter）。下面只对**真有特殊**的家写 adapter；其它家继续走默认 pipeline。
+
+- [ ] **Step 1: OpenRouter（直接走 API）**
+
+`lib/scraper/vendors/openrouter.ts`：
+
+```ts
+import type { vendors } from "@/lib/db/schema";
+import { insertScrapeRun, finalizeScrapeRun } from "@/lib/db/queries/scrape-runs";
+import { listProductsByVendor } from "@/lib/db/queries/products";
+import { getCurrentPlanByProduct, insertPricingPlan } from "@/lib/db/queries/pricing-plans";
+import { insertPricePoint, getLatestPoint } from "@/lib/db/queries/price-points";
+import { diffPricing } from "../diff";
+import { decideApproval } from "../approval";
+import { sanityCheck } from "../sanity";
+import { db } from "@/lib/db/client";
+import { pricingPlans } from "@/lib/db/schema";
+import { eq } from "drizzle-orm";
+
+export async function runPipeline(vendor: typeof vendors.$inferSelect) {
+  const run = await insertScrapeRun({ vendorId: vendor.id, url: "https://openrouter.ai/api/v1/models", status: "success" });
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/models");
+    const data = await res.json();
+    const models = data.data
+      .filter((m: any) => /coder|opus|gpt|claude|deepseek/i.test(m.name))
+      .slice(0, 20)
+      .map((m: any) => ({
+        model: m.id,
+        input: Number(m.pricing.prompt) * 1_000_000,
+        output: Number(m.pricing.completion) * 1_000_000,
+        unit: "USD/1M tokens" as const,
+      }));
+
+    const pricingJsonb = { billing_model: "per_token", currency: "USD", data: { models } };
+    const products = await listProductsByVendor(vendor.id);
+    if (!products[0]) throw new Error("no product configured");
+
+    const previousPlan = await getCurrentPlanByProduct(products[0].id, "per_token");
+    const previousPoint = previousPlan ? await getLatestPoint(previousPlan.id) : null;
+    const sanity = sanityCheck(pricingJsonb, previousPoint?.pricingJsonb ?? null);
+    if (!sanity.ok) { await finalizeScrapeRun(run.id, { status: "anomaly", errorMessage: sanity.reason }); return; }
+
+    const diff = previousPoint
+      ? diffPricing(previousPoint.pricingJsonb, pricingJsonb)
+      : { changes: [], added: ["initial"], removed: [] };
+    const approval = decideApproval(diff);
+
+    if (previousPlan && approval === "auto_approved") {
+      await db.update(pricingPlans).set({ isCurrent: false, effectiveTo: new Date().toISOString().slice(0, 10) }).where(eq(pricingPlans.id, previousPlan.id));
+    }
+
+    const plan = await insertPricingPlan({
+      productId: products[0].id,
+      slug: "per_token",
+      name: "OpenRouter aggregated models",
+      billingModel: "per_token",
+      pricingJsonb,
+      currency: "USD",
+      effectiveFrom: new Date().toISOString().slice(0, 10),
+      isCurrent: approval === "auto_approved",
+      source: "auto_scrape",
+      sourceUrl: "https://openrouter.ai/api/v1/models",
+      sourceScrapeRunId: run.id,
+      approvalStatus: approval,
+    });
+
+    await insertPricePoint({ pricingPlanId: plan.id, pricingJsonb, diffFromPrev: diff, scrapeRunId: run.id });
+    await finalizeScrapeRun(run.id, { status: "success", changesDetected: diff.changes.length > 0 });
+  } catch (e) {
+    await finalizeScrapeRun(run.id, { status: "network_error", errorMessage: String(e) });
+  }
+}
+```
+
+- [ ] **Step 2: 阿里百炼（特殊 selector）**
+
+`lib/scraper/vendors/alibaba-bailian.ts`：
+
+```ts
+import type { vendors } from "@/lib/db/schema";
+import { fetchPage } from "../playwright";
+import { extractRelevant } from "../extract";
+import { parsePricing } from "../llm-parse";
+import { runVendorPipeline } from "../pipeline";
+
+// 阿里页面用 .ant-table 渲染，需要等表格 hydrate
+export async function runPipeline(vendor: typeof vendors.$inferSelect) {
+  // 复用默认管道但传入特殊 selector
+  await runVendorPipeline({ ...vendor, pricingUrl: vendor.pricingUrl });
+  // (默认管道在 fetchPage 时会用 networkidle，对 .ant-table 已够用；
+  //  若实际跑下来发现表格没出来，在这里改用：fetchPage({ url, selector: '.ant-table' })
+  //  并自行调用 extractRelevant + parsePricing)
+}
+```
+
+- [ ] **Step 3: Anthropic / OpenAI / DeepSeek / Kimi（默认管道即可）**
+
+每个 adapter 文件其实只需 re-export 默认管道，例如 `lib/scraper/vendors/anthropic.ts`：
+
+```ts
+import type { vendors } from "@/lib/db/schema";
+import { runVendorPipeline } from "../pipeline";
+export const runPipeline = (v: typeof vendors.$inferSelect) => runVendorPipeline(v);
+```
+
+`openai.ts` / `deepseek.ts` / `kimi.ts` 同样模板（之后页面改版要特化时再 override）。
+
+- [ ] **Step 4: 修改 vendors/index.ts，导出统一的 adapters map**
+
+`lib/scraper/vendors/index.ts`：
+
+```ts
+import * as anthropic from "./anthropic";
+import * as openai from "./openai";
+import * as deepseek from "./deepseek";
+import * as openrouter from "./openrouter";
+import * as kimi from "./kimi";
+import * as alibabaBailian from "./alibaba-bailian";
+
+// key 必须与 vendors.slug 完全一致；带连字符的 slug 必须用字符串字面量
+export const adapters: Record<string, { runPipeline: (v: any) => Promise<void> }> = {
+  anthropic,
+  openai,
+  deepseek,
+  openrouter,
+  kimi,
+  "alibaba-bailian": alibabaBailian,
+};
+```
+
+> Task 38 会在此基础上追加 baidu-comate / trae / qoder 三个 SPA adapter。其余 7 家走 fallback。
+
+`lib/scraper/index.ts` 的 `runDailyScrape` 在 Task 32 已经写成 `import { adapters } from "./vendors"`，这里只是把空 map 替换成有内容的 map，无需改 import 语句。
+
+- [ ] **Step 5: 给 6 家加 product 行**
+
+DB 里需要先有对应 product（由于 W2 已 seed Anthropic 一个，剩下 5 家手动补）。`/admin/manual` 或 SQL：
+
+```sql
+INSERT INTO products (vendor_id, slug, name, type, default_model_for_quote)
+SELECT id, 'api', 'API', 'model_api', 'gpt-5.5' FROM vendors WHERE slug='openai';
+
+INSERT INTO products (vendor_id, slug, name, type, default_model_for_quote)
+SELECT id, 'coder', 'DeepSeek Coder', 'model_api', 'deepseek-coder-v4' FROM vendors WHERE slug='deepseek';
+
+INSERT INTO products (vendor_id, slug, name, type, default_model_for_quote)
+SELECT id, 'aggregated', 'OpenRouter aggregated', 'aggregator', null FROM vendors WHERE slug='openrouter';
+
+INSERT INTO products (vendor_id, slug, name, type, default_model_for_quote)
+SELECT id, 'k2.5', 'Kimi K2.5', 'model_api', 'kimi-k2.5' FROM vendors WHERE slug='moonshot';
+
+INSERT INTO products (vendor_id, slug, name, type, default_model_for_quote)
+SELECT id, 'qwen-coding', 'Qwen Coding Plan', 'coding_plan', 'qwen3-plus' FROM vendors WHERE slug='alibaba-bailian';
+```
+
+- [ ] **Step 6: 提交**
+
+```bash
+git add lib/scraper/vendors lib/scraper/index.ts
+git commit -m "feat(scraper): 6 vendor adapters (Anthropic/OpenAI/DeepSeek/OpenRouter/Kimi/Alibaba)"
+```
+
+---
+
+### Task 34: /api/cron/scrape + Vercel Cron
+
+**Files:**
+- Create: `app/api/cron/scrape/route.ts`
+- Modify: `vercel.json`
+
+- [ ] **Step 1: 写 cron route**
+
+`app/api/cron/scrape/route.ts`：
+
+```ts
+import { NextRequest, NextResponse } from "next/server";
+import { runDailyScrape } from "@/lib/scraper";
+
+export const maxDuration = 300; // 5 分钟（Vercel Pro 必需）
+
+export async function GET(req: NextRequest) {
+  if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+  const t0 = Date.now();
+  const results = await runDailyScrape();
+  const elapsed = Date.now() - t0;
+  const ok = results.filter((r) => r.ok).length;
+  return NextResponse.json({
+    elapsed_ms: elapsed,
+    success: ok,
+    failed: results.length - ok,
+    details: results,
+  });
+}
+```
+
+- [ ] **Step 2: vercel.json 已在 Task 21 写过，确认 schedule**
+
+```json
+{
+  "crons": [
+    { "path": "/api/cron/fx-rate", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/scrape", "schedule": "0 3 * * *" }
+  ]
+}
+```
+
+- [ ] **Step 3: 本地手动触发一次跑通**
+
+```bash
+pnpm dev &
+curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/scrape
+```
+
+期望：返回 success/failed 统计，DB 里有新 scrape_runs 行。
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add app/api/cron/scrape vercel.json
+git commit -m "feat(cron): /api/cron/scrape with bearer auth + 5min timeout"
+```
+
+---
+
+**Phase 4 里程碑验证清单**
+
+- [ ] 单测：playwright/extract/llm-parse/diff/approval/sanity 全过
+- [ ] 本地手动触发 cron → 6 家 vendor 都有 scrape_runs 记录
+- [ ] DB 里 6 家 vendor 都有 pricing_plans + price_points
+- [ ] Vercel Cron 配置生效（在 Vercel Dashboard 看 cron logs）
+- [ ] 至少跑通 3 天观察自动化稳定性
+
+## Phase 5 · W5 · Admin + Polish（Staging UI + 剩余 adapter + E2E + 上线）
+
+**目标**：W5 收尾——Admin Staging 审批界面、抓取记录页、厂商详情页、剩余 10 家 vendor adapter、Landing 页、E2E 测试、性能调优、生产部署。
+
+**前置依赖**：Phase 4 抓取管道跑通至少 3 天产生 staging 数据。
+
+---
+
+### Task 35: Admin Staging 审批界面
+
+**Files:**
+- Create: `app/admin/staging/page.tsx`
+- Create: `app/admin/staging/[id]/page.tsx`
+- Create: `app/api/admin/approve/route.ts`
+- Create: `app/api/admin/reject/route.ts`
+- Test: `tests/integration/admin-approve.test.ts`
+
+**说明**：staging 数据并不在 `scrapeRuns` 上——Task 32 已经把待审批的价格变动**直接写成 `pricingPlans` 行**，并以 `approval_status = 'pending'` + `is_current = false` 标识。Task 35 的审批 UI 直接对 `pricingPlans` 进行操作，不需要给 `scrapeRuns` 加额外字段。
+
+- [ ] **Step 1: 写失败测试 — 批准 pending plan 后切换 isCurrent + 过期旧 plan**
+
+```ts
+// tests/integration/admin-approve.test.ts
+import { describe, it, expect } from "vitest";
+import { db } from "@/lib/db/client";
+import { vendors, products, pricingPlans } from "@/lib/db/schema";
+import { approveStagingPlan, rejectStagingPlan } from "@/lib/admin/approve";
+import { eq } from "drizzle-orm";
+
+describe("approveStagingPlan", () => {
+  it("批准 pending plan：旧 plan 设为 isCurrent=false + effectiveTo=today，新 plan 转 approved + isCurrent=true", async () => {
+    const [v] = await db.insert(vendors).values({
+      slug: "anthropic-test", nameZh: "Anthropic", nameEn: "Anthropic",
+      category: "overseas_model", pricingUrl: "https://anthropic.com",
+    }).returning();
+    const [p] = await db.insert(products).values({
+      vendorId: v.id, slug: "claude-opus", name: "Claude Opus", type: "model_api",
+    }).returning();
+    const [oldPlan] = await db.insert(pricingPlans).values({
+      productId: p.id, slug: "per_token", name: "API",
+      billingModel: "per_token",
+      pricingJsonb: { type: "per_token", input_per_mtok: 25, output_per_mtok: 100 },
+      currency: "USD",
+      effectiveFrom: "2026-01-01",
+      isCurrent: true,
+      source: "auto_scrape",
+      approvalStatus: "auto_approved",
+    }).returning();
+    const [newPlan] = await db.insert(pricingPlans).values({
+      productId: p.id, slug: "per_token", name: "API",
+      billingModel: "per_token",
+      pricingJsonb: { type: "per_token", input_per_mtok: 22, output_per_mtok: 100 },
+      currency: "USD",
+      effectiveFrom: "2026-05-06",
+      isCurrent: false,
+      source: "auto_scrape",
+      approvalStatus: "pending",
+    }).returning();
+
+    await approveStagingPlan(newPlan.id, "darwin");
+
+    const [updatedNew] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, newPlan.id));
+    expect(updatedNew.approvalStatus).toBe("approved");
+    expect(updatedNew.isCurrent).toBe(true);
+
+    const [updatedOld] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, oldPlan.id));
+    expect(updatedOld.isCurrent).toBe(false);
+    expect(updatedOld.effectiveTo).not.toBeNull();
+  });
+
+  it("rejectStagingPlan：approvalStatus 转 rejected + notes 写入原因", async () => {
+    const [v] = await db.insert(vendors).values({
+      slug: "anthropic-rej", nameZh: "Anthropic", nameEn: "Anthropic",
+      category: "overseas_model", pricingUrl: "https://anthropic.com",
+    }).returning();
+    const [p] = await db.insert(products).values({
+      vendorId: v.id, slug: "x", name: "X", type: "model_api",
+    }).returning();
+    const [plan] = await db.insert(pricingPlans).values({
+      productId: p.id, slug: "per_token", name: "API",
+      billingModel: "per_token",
+      pricingJsonb: { type: "per_token", input_per_mtok: 1, output_per_mtok: 1 },
+      currency: "USD",
+      effectiveFrom: "2026-05-06",
+      isCurrent: false,
+      source: "auto_scrape",
+      approvalStatus: "pending",
+    }).returning();
+    await rejectStagingPlan(plan.id, "darwin", "异常变化幅度");
+    const [r] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, plan.id));
+    expect(r.approvalStatus).toBe("rejected");
+    expect(r.notes).toContain("异常变化幅度");
+  });
+});
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+```bash
+pnpm vitest run tests/integration/admin-approve.test.ts
+```
+
+期望：FAIL（`approveStagingPlan` 未定义）。
+
+- [ ] **Step 3: 实现 lib/admin/approve.ts**
+
+```ts
+// lib/admin/approve.ts
+import { db } from "@/lib/db/client";
+import { pricingPlans } from "@/lib/db/schema";
+import { and, eq, ne } from "drizzle-orm";
+
+export async function approveStagingPlan(planId: string, approver: string) {
+  const [plan] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, planId));
+  if (!plan) throw new Error(`plan ${planId} not found`);
+  if (plan.approvalStatus !== "pending") {
+    throw new Error(`plan ${planId} is ${plan.approvalStatus}, not pending`);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  await db.transaction(async (tx) => {
+    // 把同 product+slug 旧 current plan 过期
+    await tx.update(pricingPlans)
+      .set({ isCurrent: false, effectiveTo: today, updatedAt: new Date() })
+      .where(and(
+        eq(pricingPlans.productId, plan.productId),
+        eq(pricingPlans.slug, plan.slug),
+        eq(pricingPlans.isCurrent, true),
+        ne(pricingPlans.id, plan.id),
+      ));
+    // 当前 plan 转 approved + 设为 current
+    await tx.update(pricingPlans)
+      .set({
+        approvalStatus: "approved",
+        isCurrent: true,
+        notes: `approved by ${approver} at ${new Date().toISOString()}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(pricingPlans.id, plan.id));
+  });
+}
+
+export async function rejectStagingPlan(planId: string, approver: string, reason: string) {
+  await db.update(pricingPlans)
+    .set({
+      approvalStatus: "rejected",
+      isCurrent: false,
+      notes: `rejected by ${approver}: ${reason}`,
+      updatedAt: new Date(),
+    })
+    .where(eq(pricingPlans.id, planId));
+}
+```
+
+- [ ] **Step 4: 实现 staging 列表页 app/admin/staging/page.tsx**
+
+```tsx
+// app/admin/staging/page.tsx
+import Link from "next/link";
+import { db } from "@/lib/db/client";
+import { pricingPlans, products, vendors } from "@/lib/db/schema";
+import { eq, desc } from "drizzle-orm";
+
+export const dynamic = "force-dynamic";
+
+export default async function StagingPage() {
+  const rows = await db
+    .select({
+      planId: pricingPlans.id,
+      planName: pricingPlans.name,
+      planSlug: pricingPlans.slug,
+      vendorNameZh: vendors.nameZh,
+      vendorSlug: vendors.slug,
+      productName: products.name,
+      effectiveFrom: pricingPlans.effectiveFrom,
+      sourceUrl: pricingPlans.sourceUrl,
+      createdAt: pricingPlans.createdAt,
+    })
+    .from(pricingPlans)
+    .innerJoin(products, eq(pricingPlans.productId, products.id))
+    .innerJoin(vendors, eq(products.vendorId, vendors.id))
+    .where(eq(pricingPlans.approvalStatus, "pending"))
+    .orderBy(desc(pricingPlans.createdAt));
+
+  return (
+    <div className="container mx-auto py-8">
+      <h1 className="text-2xl font-bold mb-4">待审批价格变动 ({rows.length})</h1>
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="border-b">
+            <th className="text-left p-2">Vendor</th>
+            <th className="text-left p-2">Product / Plan</th>
+            <th className="text-left p-2">生效日期</th>
+            <th className="text-left p-2">报价页</th>
+            <th className="text-left p-2">捕获时间</th>
+            <th className="text-left p-2">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.planId} className="border-b hover:bg-muted/50">
+              <td className="p-2">{r.vendorNameZh}</td>
+              <td className="p-2">
+                {r.productName} · <span className="font-mono text-xs">{r.planSlug}</span>
+              </td>
+              <td className="p-2">{r.effectiveFrom}</td>
+              <td className="p-2 truncate max-w-xs">
+                {r.sourceUrl ? (
+                  <a href={r.sourceUrl} target="_blank" rel="noopener" className="text-blue-600">
+                    源页
+                  </a>
+                ) : "-"}
+              </td>
+              <td className="p-2 text-sm text-muted-foreground">
+                {r.createdAt.toLocaleString()}
+              </td>
+              <td className="p-2">
+                <Link href={`/admin/staging/${r.planId}`} className="text-blue-600 underline">
+                  详情
+                </Link>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 5: 实现 staging 详情页 app/admin/staging/[id]/page.tsx**
+
+```tsx
+// app/admin/staging/[id]/page.tsx
+import { db } from "@/lib/db/client";
+import { pricingPlans, pricePoints, products, vendors } from "@/lib/db/schema";
+import { and, desc, eq, ne } from "drizzle-orm";
+import { notFound } from "next/navigation";
+import { ApproveButtons } from "@/components/admin/approve-buttons";
+
+export default async function StagingDetailPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const [plan] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, id));
+  if (!plan || plan.approvalStatus !== "pending") notFound();
+
+  const [product] = await db.select().from(products).where(eq(products.id, plan.productId));
+  const [vendor] = await db.select().from(vendors).where(eq(vendors.id, product.vendorId));
+
+  // 取同 product+slug 当前生效的 plan 做对比
+  const [previous] = await db
+    .select()
+    .from(pricingPlans)
+    .where(and(
+      eq(pricingPlans.productId, plan.productId),
+      eq(pricingPlans.slug, plan.slug),
+      eq(pricingPlans.isCurrent, true),
+      ne(pricingPlans.id, plan.id),
+    ))
+    .limit(1);
+
+  // 取最近一个 price_point 拿到 diff_from_prev
+  const [latestPoint] = await db
+    .select()
+    .from(pricePoints)
+    .where(eq(pricePoints.pricingPlanId, plan.id))
+    .orderBy(desc(pricePoints.capturedAt))
+    .limit(1);
+
+  return (
+    <div className="container mx-auto py-8 max-w-4xl">
+      <h1 className="text-2xl font-bold mb-1">审批：{vendor.nameZh} · {product.name}</h1>
+      <p className="text-sm text-muted-foreground mb-6">
+        plan slug <span className="font-mono">{plan.slug}</span> · 生效日期 {plan.effectiveFrom}
+      </p>
+      <div className="grid grid-cols-2 gap-4 mb-6">
+        <section className="border rounded p-4">
+          <h2 className="font-semibold mb-2">当前生效价格</h2>
+          <pre className="text-xs overflow-auto">
+            {JSON.stringify(previous?.pricingJsonb ?? null, null, 2)}
+          </pre>
+        </section>
+        <section className="border rounded p-4 bg-yellow-50 dark:bg-yellow-950/20">
+          <h2 className="font-semibold mb-2">提议新价格</h2>
+          <pre className="text-xs overflow-auto">
+            {JSON.stringify(plan.pricingJsonb, null, 2)}
+          </pre>
+        </section>
+      </div>
+      <section className="mb-6">
+        <h2 className="font-semibold mb-2">Diff（来自 price_points.diff_from_prev）</h2>
+        <pre className="text-xs bg-muted p-3 rounded overflow-auto">
+          {JSON.stringify(latestPoint?.diffFromPrev ?? {}, null, 2)}
+        </pre>
+      </section>
+      <section className="mb-6 flex gap-4">
+        {plan.sourceUrl && (
+          <a href={plan.sourceUrl} target="_blank" rel="noopener" className="text-blue-600 underline">
+            查看原始报价页 →
+          </a>
+        )}
+        {vendor.pricingUrl && (
+          <a href={vendor.pricingUrl} target="_blank" rel="noopener" className="text-blue-600 underline">
+            厂商定价首页 →
+          </a>
+        )}
+      </section>
+      <ApproveButtons planId={plan.id} />
+    </div>
+  );
+}
+```
+
+- [ ] **Step 6: 实现 ApproveButtons 客户端组件 + API**
+
+```tsx
+// components/admin/approve-buttons.tsx
+"use client";
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+
+export function ApproveButtons({ planId }: { planId: string }) {
+  const [busy, setBusy] = useState(false);
+  const router = useRouter();
+  const handle = async (action: "approve" | "reject") => {
+    setBusy(true);
+    const reason = action === "reject" ? prompt("拒绝原因？") ?? "" : "";
+    await fetch(`/api/admin/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ planId, reason }),
+    });
+    router.push("/admin/staging");
+    router.refresh();
+  };
+  return (
+    <div className="flex gap-2">
+      <button
+        disabled={busy}
+        onClick={() => handle("approve")}
+        className="px-4 py-2 bg-green-600 text-white rounded disabled:opacity-50"
+      >
+        批准
+      </button>
+      <button
+        disabled={busy}
+        onClick={() => handle("reject")}
+        className="px-4 py-2 bg-red-600 text-white rounded disabled:opacity-50"
+      >
+        拒绝
+      </button>
+    </div>
+  );
+}
+```
+
+```ts
+// app/api/admin/approve/route.ts
+import { NextRequest, NextResponse } from "next/server";
+import { approveStagingPlan } from "@/lib/admin/approve";
+
+export async function POST(req: NextRequest) {
+  const { planId } = await req.json();
+  await approveStagingPlan(planId, req.headers.get("x-admin-user") ?? "admin");
+  return NextResponse.json({ ok: true });
+}
+```
+
+```ts
+// app/api/admin/reject/route.ts
+import { NextRequest, NextResponse } from "next/server";
+import { rejectStagingPlan } from "@/lib/admin/approve";
+
+export async function POST(req: NextRequest) {
+  const { planId, reason } = await req.json();
+  await rejectStagingPlan(planId, req.headers.get("x-admin-user") ?? "admin", reason);
+  return NextResponse.json({ ok: true });
+}
+```
+
+- [ ] **Step 7: 跑测试确认通过**
+
+```bash
+pnpm vitest run tests/integration/admin-approve.test.ts
+```
+
+期望：PASS。
+
+- [ ] **Step 8: 提交**
+
+```bash
+git add app/admin/staging app/api/admin lib/admin components/admin tests/integration/admin-approve.test.ts
+git commit -m "feat(admin): pricing-plans-centric staging review with approve/reject"
+```
+
+---
+
+### Task 36: Admin 抓取记录页 /admin/scrapes
+
+**Files:**
+- Create: `app/admin/scrapes/page.tsx`
+
+- [ ] **Step 1: 实现页面（按 vendor 分组 + 失败原因）**
+
+```tsx
+// app/admin/scrapes/page.tsx
+import { db } from "@/lib/db/client";
+import { scrapeRuns, vendors } from "@/lib/db/schema";
+import { eq, desc, gte } from "drizzle-orm";
+
+export const dynamic = "force-dynamic";
+
+export default async function ScrapesPage() {
+  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select({
+      vendorName: vendors.nameZh,
+      vendorSlug: vendors.slug,
+      status: scrapeRuns.status,
+      url: scrapeRuns.url,
+      errorMessage: scrapeRuns.errorMessage,
+      startedAt: scrapeRuns.startedAt,
+      changesDetected: scrapeRuns.changesDetected,
+    })
+    .from(scrapeRuns)
+    .leftJoin(vendors, eq(scrapeRuns.vendorId, vendors.id))
+    .where(gte(scrapeRuns.startedAt, since))
+    .orderBy(desc(scrapeRuns.startedAt));
+
+  // 按 vendor 分组
+  const grouped = rows.reduce(
+    (acc, r) => {
+      const k = r.vendorSlug ?? "unknown";
+      acc[k] ??= { name: r.vendorName ?? "?", runs: [] };
+      acc[k].runs.push(r);
+      return acc;
+    },
+    {} as Record<string, { name: string; runs: typeof rows }>,
+  );
+
+  const successRate = (runs: typeof rows) =>
+    runs.length === 0
+      ? 0
+      : runs.filter((r) => r.status === "success").length / runs.length;
+
+  return (
+    <div className="container mx-auto py-8">
+      <h1 className="text-2xl font-bold mb-4">抓取记录（最近 7 天）</h1>
+      {Object.entries(grouped).map(([slug, { name, runs }]) => (
+        <section key={slug} className="mb-6 border rounded p-4">
+          <h2 className="font-semibold flex justify-between mb-2">
+            <span>{name}</span>
+            <span className="text-sm text-muted-foreground">
+              {runs.length} 次 · 成功率 {(successRate(runs) * 100).toFixed(0)}%
+            </span>
+          </h2>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b">
+                <th className="text-left p-1">时间</th>
+                <th className="text-left p-1">状态</th>
+                <th className="text-left p-1">变化</th>
+                <th className="text-left p-1">错误</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.slice(0, 10).map((r, i) => (
+                <tr key={i} className="border-b">
+                  <td className="p-1">{r.startedAt.toLocaleString()}</td>
+                  <td className="p-1">
+                    <StatusBadge status={r.status} />
+                  </td>
+                  <td className="p-1">{r.changesDetected ? "✓" : "—"}</td>
+                  <td className="p-1 text-red-600 truncate max-w-md">
+                    {r.errorMessage ?? "-"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const color =
+    status === "success"
+      ? "bg-green-100 text-green-800"
+      : status === "anomaly"
+        ? "bg-yellow-100 text-yellow-800"
+        : "bg-red-100 text-red-800";
+  return <span className={`px-2 py-0.5 rounded text-xs ${color}`}>{status}</span>;
+}
+```
+
+- [ ] **Step 2: 提交**
+
+```bash
+git add app/admin/scrapes
+git commit -m "feat(admin): scrape runs dashboard with vendor grouping + success rate"
+```
+
+---
+
+### Task 37: 厂商详情页 /vendors/[slug] + Recharts 历史曲线
+
+**Files:**
+- Create: `app/[locale]/vendors/[slug]/page.tsx`
+- Create: `components/vendor/price-history-chart.tsx`
+- Modify: `package.json`（add `recharts`）
+
+- [ ] **Step 1: 安装 recharts**
+
+```bash
+pnpm add recharts
+```
+
+- [ ] **Step 2: 实现厂商详情页**
+
+```tsx
+// app/[locale]/vendors/[slug]/page.tsx
+import { notFound } from "next/navigation";
+import { db } from "@/lib/db/client";
+import { vendors, products, pricingPlans, pricePoints } from "@/lib/db/schema";
+import { and, eq, asc } from "drizzle-orm";
+import { PriceHistoryChart } from "@/components/vendor/price-history-chart";
+import { formatDistanceToNow } from "date-fns";
+
+export default async function VendorPage({
+  params,
+}: {
+  params: Promise<{ locale: string; slug: string }>;
+}) {
+  const { locale, slug } = await params;
+  const [vendor] = await db.select().from(vendors).where(eq(vendors.slug, slug));
+  if (!vendor) notFound();
+
+  const plans = await db
+    .select({
+      planId: pricingPlans.id,
+      planName: pricingPlans.name,
+      planSlug: pricingPlans.slug,
+      productName: products.name,
+      pricingJsonb: pricingPlans.pricingJsonb,
+      currency: pricingPlans.currency,
+      approvalStatus: pricingPlans.approvalStatus,
+      sourceUrl: pricingPlans.sourceUrl,
+      updatedAt: pricingPlans.updatedAt,
+    })
+    .from(pricingPlans)
+    .innerJoin(products, eq(pricingPlans.productId, products.id))
+    .where(and(
+      eq(products.vendorId, vendor.id),
+      eq(pricingPlans.isCurrent, true),
+    ))
+    .orderBy(asc(pricingPlans.name));
+
+  // 取每个 plan 最近 90 天 price_points
+  const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+  const history: Record<string, { date: string; input?: number; output?: number; price?: number }[]> = {};
+  for (const p of plans) {
+    const points = await db
+      .select()
+      .from(pricePoints)
+      .where(eq(pricePoints.pricingPlanId, p.planId))
+      .orderBy(asc(pricePoints.capturedAt));
+    history[p.planId] = points
+      .filter((pt) => pt.capturedAt >= since)
+      .map((pt) => {
+        const pricing = pt.pricingJsonb as any;
+        return {
+          date: pt.capturedAt.toISOString().slice(0, 10),
+          input: pricing?.input_per_mtok,
+          output: pricing?.output_per_mtok,
+          price: pricing?.price_per_seat_per_month ?? pricing?.price_per_plan_per_month,
+        };
+      });
+  }
+
+  const vendorName = locale === "en-US" ? vendor.nameEn : vendor.nameZh;
+
+  return (
+    <div className="container mx-auto py-8 max-w-5xl">
+      <h1 className="text-3xl font-bold mb-2">{vendorName}</h1>
+      <p className="text-muted-foreground mb-6">
+        <a href={vendor.pricingUrl ?? "#"} target="_blank" rel="noopener" className="underline">
+          {vendor.pricingUrl}
+        </a>
+      </p>
+      {plans.map((p) => (
+        <section key={p.planId} className="mb-8 border rounded p-4">
+          <header className="flex justify-between items-baseline mb-3">
+            <h2 className="text-xl font-semibold">
+              {p.productName} · {p.planName}
+            </h2>
+            <span className="text-sm text-muted-foreground">
+              更新于 {formatDistanceToNow(p.updatedAt)} 前 · 状态 {p.approvalStatus}
+            </span>
+          </header>
+          <pre className="text-xs bg-muted p-3 rounded mb-3 overflow-auto">
+            {JSON.stringify(p.pricingJsonb, null, 2)}
+          </pre>
+          {history[p.planId].length > 1 && (
+            <PriceHistoryChart data={history[p.planId]} />
+          )}
+          {p.sourceUrl && (
+            <a
+              href={p.sourceUrl}
+              target="_blank"
+              rel="noopener"
+              className="text-blue-600 text-sm underline"
+            >
+              原始报价页 →
+            </a>
+          )}
+        </section>
+      ))}
+    </div>
+  );
+}
+```
+
+- [ ] **Step 3: 实现 PriceHistoryChart 客户端组件**
+
+```tsx
+// components/vendor/price-history-chart.tsx
+"use client";
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+
+type Point = { date: string; input?: number; output?: number; price?: number };
+
+export function PriceHistoryChart({ data }: { data: Point[] }) {
+  return (
+    <div style={{ width: "100%", height: 200 }}>
+      <ResponsiveContainer>
+        <LineChart data={data}>
+          <XAxis dataKey="date" fontSize={10} />
+          <YAxis fontSize={10} />
+          <Tooltip />
+          {data.some((d) => d.input != null) && (
+            <Line type="monotone" dataKey="input" stroke="#3b82f6" name="Input/MTok" />
+          )}
+          {data.some((d) => d.output != null) && (
+            <Line type="monotone" dataKey="output" stroke="#ef4444" name="Output/MTok" />
+          )}
+          {data.some((d) => d.price != null) && (
+            <Line type="monotone" dataKey="price" stroke="#10b981" name="Price" />
+          )}
+        </LineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+```
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add app/[locale]/vendors components/vendor package.json pnpm-lock.yaml
+git commit -m "feat(vendors): vendor detail page with 90-day price history chart"
+```
+
+---
+
+### Task 38: 剩余 10 家 vendor adapter
+
+**Files:**
+- Create: `lib/scraper/vendors/baidu-comate.ts`（SPA，需 waitForSelector）
+- Create: `lib/scraper/vendors/trae.ts`（SPA）
+- Create: `lib/scraper/vendors/qoder.ts`（SPA）
+- Modify: `lib/scraper/vendors/index.ts`（加新 export）
+- Modify: `scripts/seed-vendors.ts`（确保 16 家 pricingUrl 齐全）
+- Create: `tests/integration/all-vendors-scrape.test.ts`
+
+**说明**：Task 32 的 `runDailyScrape` 会按 vendor.slug 在 `lib/scraper/vendors/` 找特殊 adapter，找不到则 fallback 到 `runVendorPipeline(v)` 默认管道。所以剩下 10 家中，只有 3 家 SPA 站点需要 `waitForSelector` — 其余 7 家（tencent-cloud / volc-ark / zhipu / minimax / infiniai / siliconflow / github-copilot）直接吃 fallback。
+
+- [ ] **Step 1: 3 家 SPA 站点写专属 adapter**
+
+```ts
+// lib/scraper/vendors/baidu-comate.ts
+import type { vendors } from "@/lib/db/schema";
+import { runVendorPipeline } from "../pipeline";
+
+export const runPipeline = (v: typeof vendors.$inferSelect) =>
+  runVendorPipeline(v, { waitForSelector: ".pricing-card, [data-pricing]" });
+```
+
+```ts
+// lib/scraper/vendors/trae.ts
+import type { vendors } from "@/lib/db/schema";
+import { runVendorPipeline } from "../pipeline";
+
+export const runPipeline = (v: typeof vendors.$inferSelect) =>
+  runVendorPipeline(v, { waitForSelector: ".pricing-card" });
+```
+
+```ts
+// lib/scraper/vendors/qoder.ts
+import type { vendors } from "@/lib/db/schema";
+import { runVendorPipeline } from "../pipeline";
+
+export const runPipeline = (v: typeof vendors.$inferSelect) =>
+  runVendorPipeline(v, { waitForSelector: "[data-pricing]" });
+```
+
+> 注意：`runVendorPipeline` 在 Task 32 接受第二参数 `opts?: { waitForSelector?: string }`，把它透传给 Task 27 的 `fetchPage`。如果 Task 32 实现没有这个参数，请同时为 `runVendorPipeline` 加上 `opts` 透传。
+
+- [ ] **Step 2: 在 vendors/index.ts 重导出 adapter map（Task 32 的 runDailyScrape 会按 slug 查表）**
+
+> ⚠️ TypeScript 不支持带连字符（如 `baidu-comate`）的 namespace 名作为 `export * as` 的别名，所以 index.ts 用 `import * as` + `Record<string, ...>` 的写法，把所有 vendor 收成一个 `adapters` map。
+
+```ts
+// lib/scraper/vendors/index.ts
+import * as anthropic from "./anthropic";              // Task 33 已存在
+import * as openai from "./openai";                    // Task 33 已存在
+import * as deepseek from "./deepseek";                // Task 33 已存在
+import * as kimi from "./kimi";                        // Task 33 已存在
+import * as openrouter from "./openrouter";            // Task 33 已存在
+import * as alibabaBailian from "./alibaba-bailian";   // Task 33 已存在
+import * as baiduComate from "./baidu-comate";         // Task 38 新增
+import * as trae from "./trae";                        // Task 38 新增
+import * as qoder from "./qoder";                      // Task 38 新增
+
+export const adapters: Record<string, { runPipeline?: Function }> = {
+  anthropic,
+  openai,
+  deepseek,
+  kimi,
+  openrouter,
+  "alibaba-bailian": alibabaBailian,
+  "baidu-comate": baiduComate,
+  trae,
+  qoder,
+};
+// 其余 7 家（tencent-cloud / volcengine / zhipu / minimax / infiniai / siliconflow / github-copilot）走 fallback，无需 export
+```
+
+- [ ] **Step 3: 复核 lib/scraper/index.ts 已使用 `adapters` map（Task 32 + Task 33 已完成此项，这里只是 sanity check 不需要改代码）**
+
+```ts
+// lib/scraper/index.ts （从 Task 32 起就是这个形态，无需修改）
+import { listActiveVendors } from "@/lib/db/queries/vendors";
+import { runVendorPipeline } from "./pipeline";
+import { adapters } from "./vendors";
+
+export async function runDailyScrape() {
+  const vendors = await listActiveVendors();
+  const results: Array<{ vendor: string; ok: boolean; error?: string }> = [];
+
+  for (const v of vendors) {
+    try {
+      const adapter = adapters[v.slug];
+      if (adapter && typeof adapter.runPipeline === "function") {
+        await adapter.runPipeline(v);
+      } else {
+        await runVendorPipeline(v);
+      }
+      results.push({ vendor: v.slug, ok: true });
+    } catch (e) {
+      results.push({ vendor: v.slug, ok: false, error: String(e) });
+    }
+    await new Promise((r) => setTimeout(r, 5000));
+  }
+  return results;
+}
+```
+
+- [ ] **Step 4: 校正 scripts/seed-vendors.ts — 确认 16 家 pricingUrl 全部齐全（Task 16 已做，这里只是 sanity check）**
+
+```bash
+pnpm tsx scripts/seed-vendors.ts
+psql $DATABASE_URL -c "select slug, pricing_url is not null as has_url from vendors order by slug" | head -20
+```
+
+期望：16 行全 `t`。
+
+- [ ] **Step 5: 写集成测试**
+
+```ts
+// tests/integration/all-vendors-scrape.test.ts
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { runDailyScrape } from "@/lib/scraper";
+
+vi.mock("@/lib/scraper/pipeline", () => ({
+  runVendorPipeline: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/lib/db/queries/vendors", () => ({
+  listActiveVendors: vi.fn().mockResolvedValue(
+    [
+      "anthropic",
+      "openai",
+      "deepseek",
+      "kimi",
+      "openrouter",
+      "alibaba-bailian",
+      "baidu-comate",
+      "trae",
+      "qoder",
+      "tencent-cloud",
+      "volcengine",
+      "zhipu",
+      "minimax",
+      "infiniai",
+      "siliconflow",
+      "github-copilot",
+    ].map((slug) => ({ id: slug, slug, name: slug, pricingUrl: `https://${slug}.test` })),
+  ),
+}));
+
+beforeEach(() => vi.clearAllMocks());
+
+describe("runDailyScrape", () => {
+  it("全部 16 家 vendor 都被调用，至少 14 家成功", async () => {
+    const results = await runDailyScrape();
+    expect(results).toHaveLength(16);
+    expect(results.filter((r) => r.ok).length).toBeGreaterThanOrEqual(14);
+  }, 120_000); // 真跑会 sleep 5s × 16 ≈ 80s，但 mock 即时返回
+});
+```
+
+- [ ] **Step 6: 跑测试**
+
+```bash
+pnpm vitest run tests/integration/all-vendors-scrape.test.ts
+```
+
+期望：PASS。
+
+- [ ] **Step 7: 提交**
+
+```bash
+git add lib/scraper/vendors lib/scraper/index.ts tests/integration/all-vendors-scrape.test.ts
+git commit -m "feat(scraper): SPA adapters (trae/qoder/baidu-comate) + 16-vendor coverage"
+```
+
+---
+
+### Task 39: Landing 页营销内容
+
+**Files:**
+- Create: `app/[locale]/page.tsx`
+- Create: `components/landing/hero.tsx`
+- Create: `components/landing/value-props.tsx`
+- Create: `components/landing/vendors-grid.tsx`
+- Create: `components/landing/cta.tsx`
+
+- [ ] **Step 1: 实现 Landing 主页**
+
+```tsx
+// app/[locale]/page.tsx
+import { Hero } from "@/components/landing/hero";
+import { ValueProps } from "@/components/landing/value-props";
+import { VendorsGrid } from "@/components/landing/vendors-grid";
+import { CTA } from "@/components/landing/cta";
+
+export default function LandingPage() {
+  return (
+    <main>
+      <Hero />
+      <ValueProps />
+      <VendorsGrid />
+      <CTA />
+    </main>
+  );
+}
+```
+
+- [ ] **Step 2: 实现 Hero**
+
+```tsx
+// components/landing/hero.tsx
+import { useTranslations } from "next-intl";
+import Link from "next/link";
+
+export function Hero() {
+  const t = useTranslations("landing.hero");
+  return (
+    <section className="container mx-auto py-20 text-center">
+      <h1 className="text-5xl font-bold mb-6">{t("title")}</h1>
+      <p className="text-xl text-muted-foreground mb-8 max-w-2xl mx-auto">
+        {t("subtitle")}
+      </p>
+      <Link
+        href="/calculator"
+        className="inline-block px-8 py-3 bg-primary text-primary-foreground rounded-lg font-semibold hover:opacity-90"
+      >
+        {t("cta")} →
+      </Link>
+    </section>
+  );
+}
+```
+
+- [ ] **Step 3: 实现 ValueProps（3 个卖点）**
+
+```tsx
+// components/landing/value-props.tsx
+import { useTranslations } from "next-intl";
+
+export function ValueProps() {
+  const t = useTranslations("landing.value");
+  const items = [
+    { icon: "💰", key: "compare" },
+    { icon: "📊", key: "neutral" },
+    { icon: "🔄", key: "fresh" },
+  ];
+  return (
+    <section className="container mx-auto py-16 grid md:grid-cols-3 gap-8">
+      {items.map((item) => (
+        <div key={item.key} className="text-center">
+          <div className="text-4xl mb-3">{item.icon}</div>
+          <h3 className="text-xl font-semibold mb-2">{t(`${item.key}.title`)}</h3>
+          <p className="text-muted-foreground">{t(`${item.key}.body`)}</p>
+        </div>
+      ))}
+    </section>
+  );
+}
+```
+
+- [ ] **Step 4: 实现 VendorsGrid（16 家 logo 墙）**
+
+```tsx
+// components/landing/vendors-grid.tsx
+import { db } from "@/lib/db/client";
+import { vendors } from "@/lib/db/schema";
+
+export async function VendorsGrid() {
+  const all = await db.select().from(vendors);
+  return (
+    <section className="container mx-auto py-16">
+      <h2 className="text-3xl font-bold text-center mb-8">覆盖 16 家厂商</h2>
+      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-6">
+        {all.map((v) => (
+          <a
+            key={v.id}
+            href={`/vendors/${v.slug}`}
+            className="border rounded p-4 text-center hover:shadow transition"
+          >
+            <div className="font-medium">{v.name}</div>
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+```
+
+- [ ] **Step 5: 实现 CTA**
+
+```tsx
+// components/landing/cta.tsx
+import Link from "next/link";
+
+export function CTA() {
+  return (
+    <section className="bg-primary/5 py-16 text-center">
+      <h2 className="text-3xl font-bold mb-4">现在就估算你的团队成本</h2>
+      <p className="text-muted-foreground mb-6">免费 · 无需注册 · 结果可分享</p>
+      <Link
+        href="/calculator"
+        className="inline-block px-8 py-3 bg-primary text-primary-foreground rounded-lg font-semibold"
+      >
+        进入计算器 →
+      </Link>
+    </section>
+  );
+}
+```
+
+- [ ] **Step 6: 补全 messages/zh.json + en.json 的 landing 字段**
+
+```json
+// messages/zh.json (片段)
+{
+  "landing": {
+    "hero": {
+      "title": "AI Coding 工具采购成本一目了然",
+      "subtitle": "输入团队人数和 token 量，立刻对比 16 家厂商的月度总成本",
+      "cta": "开始估算"
+    },
+    "value": {
+      "compare": {
+        "title": "异构方案统一对比",
+        "body": "订阅、按 token、Coding Plan 三种计费一键换算到月度成本"
+      },
+      "neutral": {
+        "title": "中立第三方",
+        "body": "不返佣不导购，所有报价直接抓自厂商官网"
+      },
+      "fresh": {
+        "title": "每日自动更新",
+        "body": "Vercel Cron 每日抓取，价格变动 ≥5% 进人工审批"
+      }
+    }
+  }
+}
+```
+
+- [ ] **Step 7: 提交**
+
+```bash
+git add app/[locale]/page.tsx components/landing messages
+git commit -m "feat(landing): hero + value props + vendor grid + CTA"
+```
+
+---
+
+### Task 40: E2E 测试（Playwright）
+
+**Files:**
+- Create: `tests/e2e/main-flow.spec.ts`
+- Create: `tests/e2e/admin-flow.spec.ts`
+
+- [ ] **Step 1: 实现主流程 E2E**
+
+```ts
+// tests/e2e/main-flow.spec.ts
+import { test, expect } from "@playwright/test";
+
+test("Landing → Calculator → 计算 → 钻取明细 → 切币种", async ({ page }) => {
+  await page.goto("http://localhost:3000/zh");
+  await expect(page.getByRole("heading", { name: /AI Coding/ })).toBeVisible();
+
+  await page.getByRole("link", { name: /开始估算/ }).click();
+  await expect(page).toHaveURL(/\/calculator/);
+
+  await page.getByLabel(/团队人数/).fill("30");
+  await page.getByLabel(/人均日均/).fill("80000");
+  await page.getByRole("button", { name: /计算|Calculate/ }).click();
+
+  // 结果表至少有 16 行（每个 vendor 至少一个 plan）
+  const rows = page.locator("table tbody tr");
+  await expect(rows).toHaveCount(16, { timeout: 10000 });
+
+  // 切到 USD（默认 CNY）后金额变化
+  const firstAmount = await rows.first().locator("td").nth(2).textContent();
+  await page.getByRole("button", { name: /USD/ }).click();
+  await expect(rows.first().locator("td").nth(2)).not.toHaveText(firstAmount!);
+
+  // 点开 detail
+  await rows.first().click();
+  await expect(page.getByText(/breakdown|明细/i)).toBeVisible();
+});
+
+test("URL 即状态：分享后还原", async ({ page, context }) => {
+  await page.goto("http://localhost:3000/calculator");
+  await page.getByLabel(/团队人数/).fill("50");
+  await page.getByLabel(/人均日均/).fill("100000");
+  await page.getByRole("button", { name: /计算/ }).click();
+  await page.waitForURL(/\?q=/);
+  const url = page.url();
+
+  const fresh = await context.newPage();
+  await fresh.goto(url);
+  await expect(fresh.getByLabel(/团队人数/)).toHaveValue("50");
+});
+```
+
+- [ ] **Step 2: 实现 Admin E2E（mock auth）**
+
+```ts
+// tests/e2e/admin-flow.spec.ts
+import { test, expect } from "@playwright/test";
+
+test.use({
+  httpCredentials: {
+    username: process.env.ADMIN_USER ?? "admin",
+    password: process.env.ADMIN_PASS ?? "test",
+  },
+});
+
+test("Admin Staging 列表 → 详情 → 批准", async ({ page }) => {
+  await page.goto("http://localhost:3000/admin/staging");
+  await expect(page.getByText(/待审批/)).toBeVisible();
+
+  // 如果有 pending 行，点第一个详情
+  const detailLinks = page.getByRole("link", { name: /详情/ });
+  if ((await detailLinks.count()) > 0) {
+    await detailLinks.first().click();
+    await expect(page.getByText(/Diff|提议价格/)).toBeVisible();
+    await page.getByRole("button", { name: /批准/ }).click();
+    await expect(page).toHaveURL(/\/admin\/staging$/);
+  }
+});
+```
+
+- [ ] **Step 3: 跑 E2E**
+
+```bash
+pnpm exec playwright install chromium
+pnpm dev &
+sleep 5
+pnpm exec playwright test
+```
+
+期望：所有用例 PASS。
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add tests/e2e
+git commit -m "test(e2e): main flow + admin flow with playwright"
+```
+
+---
+
+### Task 41: 性能调优 — LCP < 1.5s · API p95 < 500ms
+
+**Files:**
+- Modify: `app/[locale]/calculator/page.tsx`（dynamic import 重组件）
+- Modify: `lib/quote/engine.ts`（DB 索引 + 并行化）
+- Create: `lib/db/migrations/0002_perf_indexes.sql`
+- Create: `tests/perf/quote-api.bench.ts`
+
+- [ ] **Step 1: 加 DB 索引（pricing_plans.product_id、price_points.plan_id+effective_at）**
+
+```sql
+-- lib/db/migrations/0002_perf_indexes.sql
+CREATE INDEX IF NOT EXISTS idx_pricing_plans_product_id ON pricing_plans(product_id);
+CREATE INDEX IF NOT EXISTS idx_pricing_plans_billing_model ON pricing_plans(billing_model);
+CREATE INDEX IF NOT EXISTS idx_price_points_plan_effective ON price_points(plan_id, effective_at DESC);
+CREATE INDEX IF NOT EXISTS idx_scrape_runs_status_created ON scrape_runs(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_products_vendor_id ON products(vendor_id);
+```
+
+```bash
+pnpm drizzle-kit push
+```
+
+- [ ] **Step 2: Calculator 页 dynamic import 重组件**
+
+```tsx
+// app/[locale]/calculator/page.tsx (修改)
+import dynamic from "next/dynamic";
+
+const ResultsTable = dynamic(() => import("@/components/calculator/results-table"), {
+  loading: () => <div className="h-96 animate-pulse bg-muted rounded" />,
+});
+const DetailDrawer = dynamic(() => import("@/components/calculator/detail-drawer"));
+```
+
+- [ ] **Step 3: Quote Engine 并行计算**
+
+```ts
+// lib/quote/engine.ts (修改 — 16 家 plan 并行)
+export async function computeQuote(req: QuoteRequest): Promise<QuoteResult[]> {
+  const plans = await fetchAllPricingPlans();
+  const fx = await getLatestFxRates();
+  if (!fx) throw new Error("FX rates unavailable");
+  const results = await Promise.all(
+    plans.map(async (plan) => {
+      try {
+        return calculatePlan(plan, req, fx);
+      } catch {
+        return null;
+      }
+    }),
+  );
+  return results
+    .filter((r): r is QuoteResult => r !== null)
+    .sort((a, b) => a.monthly_total_display - b.monthly_total_display);
+}
+```
+
+- [ ] **Step 4: 写 bench**
+
+```ts
+// tests/perf/quote-api.bench.ts
+import { bench, describe } from "vitest";
+import { computeQuote } from "@/lib/quote/engine";
+
+describe("quote API performance", () => {
+  bench(
+    "30 人 80K token 旗舰档",
+    async () => {
+      await computeQuote({
+        team_size: 30,
+        daily_tokens_per_user: 80000,
+        input_output_ratio: 0.7,
+        working_days: 22,
+        cache_hit_rate: 0.3,
+        model_tier: "flagship_coding",
+        display_currency: "CNY",
+      });
+    },
+    { time: 3000 },
+  );
+});
+```
+
+```bash
+pnpm vitest bench tests/perf/quote-api.bench.ts
+```
+
+期望：p95 < 500ms。
+
+- [ ] **Step 5: 用 Lighthouse 验 Calculator LCP**
+
+```bash
+pnpm dev &
+npx lighthouse http://localhost:3000/zh/calculator --only-categories=performance --output=json --output-path=lighthouse.json --quiet
+node -e "const r=require('./lighthouse.json'); console.log('LCP:', r.audits['largest-contentful-paint'].numericValue, 'ms')"
+```
+
+期望：LCP < 1500ms。
+
+- [ ] **Step 6: 提交**
+
+```bash
+git add lib/db/migrations app/[locale]/calculator lib/quote/engine.ts tests/perf
+git commit -m "perf: db indexes + dynamic imports + parallel quote computation"
+```
+
+---
+
+### Task 42: 部署 + 上线公告
+
+**Files:**
+- Create: `.env.production.example`
+- Modify: `README.md`（增加部署 + 上线说明）
+- Create: `docs/handover/v1-launch-checklist.md`
+
+- [ ] **Step 1: 把 env 模板补全**
+
+```bash
+# .env.production.example
+DATABASE_URL=postgres://...supabase...
+ANTHROPIC_API_KEY=
+ZHIPU_API_KEY=
+OPENROUTER_API_KEY=
+FX_API_KEY=
+ADMIN_USER=admin
+ADMIN_PASS=  # 用 openssl rand -base64 24 生成
+CRON_SECRET=  # 用 openssl rand -hex 32 生成
+SENTRY_DSN=
+NEXT_PUBLIC_SENTRY_DSN=
+```
+
+- [ ] **Step 2: 在 Vercel Dashboard 配 env + cron**
+
+手工步骤：
+1. Vercel Project Settings → Environment Variables → 全部 production env 录入
+2. Vercel Cron Jobs（vercel.json 已配）自动注册
+3. Sentry → 创建 Project → 拿 DSN 填回 env
+4. Supabase → 创建 production DB → URL 填回 env
+
+- [ ] **Step 3: 跑生产构建 + 推送**
+
+```bash
+pnpm build
+git push origin main
+# Vercel 自动部署
+```
+
+- [ ] **Step 4: smoke test**
+
+```bash
+PROD=https://ai-eval-hub.vercel.app
+curl -f $PROD/api/quote -X POST -H "content-type: application/json" \
+  -d '{"team_size":30,"daily_tokens_per_user":80000,"input_output_ratio":0.7,"working_days":22,"cache_hit_rate":0.3,"model_tier":"flagship_coding","display_currency":"CNY"}' | jq '.results | length'
+# 期望：>= 16
+```
+
+- [ ] **Step 5: 写交接文档**
+
+```md
+<!-- docs/handover/v1-launch-checklist.md -->
+# ai-eval-hub v1 上线 checklist
+
+**上线日期**：2026-06-10（W5 末）
+**线上地址**：https://ai-eval-hub.vercel.app
+
+## 已上线功能（F1-F11）
+- [x] F1-F8 用户侧（Calculator / 对比表 / 详情 / 厂商页 / 币种 / 双语 / 暗色 / URL 状态）
+- [x] F9 自动抓取（16 家、每日 03:00 UTC）
+- [x] F10 价格变动 ≥5% 进 staging
+- [x] F11 Admin 手动录入
+
+## 监控
+- Sentry：error rate 看板
+- Vercel Analytics：流量 + Web Vitals
+- Vercel Cron Logs：每日 scrape 状态
+
+## 已知风险
+- LLM parse 偶发漏字段（fallback 到上一次 pricing）
+- Trae/Qoder 是 SPA，需 waitForSelector 否则空 HTML
+
+## 30 天 KPI（PRD §7）
+- PV ≥ 5000
+- 计算次数 ≥ 1500
+- 抓取成功率 ≥ 90%
+- API p95 < 500ms
+- Sentry error < 0.5%
+
+## 联系
+- 主要维护者：达尔文
+```
+
+- [ ] **Step 6: 上线公告 + commit**
+
+```bash
+git add .env.production.example README.md docs/handover/v1-launch-checklist.md
+git commit -m "chore(release): v1 launch checklist + production env template"
+git tag v1.0.0
+git push origin main --tags
+```
+
+发推/发朋友圈：
+
+> 🚀 ai-eval-hub v1 上线
+> 输入团队人数 + token 量，对比 16 家厂商的 AI Coding 工具/模型月度成本
+> 中立 · 每日更新 · 可分享
+> https://ai-eval-hub.vercel.app
+
+---
+
+**Phase 5 里程碑验证清单**
+
+- [ ] /admin/staging 可批准 / 拒绝
+- [ ] /admin/scrapes 显示 7 天内每家 vendor 的成功率
+- [ ] /vendors/[slug] 16 家全部可访问，至少 5 家有历史曲线
+- [ ] Landing 页 Lighthouse Performance ≥ 90
+- [ ] Calculator 页 LCP < 1.5s
+- [ ] API /api/quote p95 < 500ms
+- [ ] E2E main-flow + admin-flow 全过
+- [ ] Sentry error rate < 0.5%（上线 24h 内）
+- [ ] 16 家 vendor 至少 14 家 fresh（≤ 7 天）
+
+---
+
+## 全局完成定义（Definition of Done）
+
+v1 视为完成的硬指标：
+
+| 维度 | 指标 | 来源 |
+|:---|:---|:---|
+| 功能 | F1-F11 全部上线 | PRD §4.1 |
+| 性能 | Calculator LCP < 1.5s | PRD §7 |
+| 性能 | Quote API p95 < 500ms | PRD §7 |
+| 数据 | 抓取成功率 ≥ 90% | PRD §7 |
+| 数据 | ≥ 14/16 家 fresh | PRD §7 |
+| 测试 | 单测覆盖 ≥ 70% | 内部 |
+| 测试 | E2E main + admin 全过 | 内部 |
+| 异常 | Sentry error rate < 0.5% | PRD §7 |
+| 文档 | handover/ + README + design + PRD | docs-guide |
+
+---
+
+## 风险登记（Risk Register）
+
+| 风险 | 概率 | 影响 | 缓解 |
+|:---|:---|:---|:---|
+| LLM parse 漏字段或解析错 | 中 | 高 | sanity check + 5% diff 阈值进人工审 |
+| 厂商页改版 selector 失效 | 高 | 中 | UA 轮换 + 上次解析 fallback + 失败统计页报警 |
+| FX rate 接口挂掉 | 低 | 中 | 三家备用（exchangerate-api / openexchangerates / fixer） |
+| Anthropic API 配额超 | 中 | 中 | 路由到 GLM-Air 国内模型作为 fallback |
+| Supabase 免费层不够用 | 低 | 中 | 历史 price_points 90 天后归档到 cold table |
+| Vercel Cron 延迟 | 低 | 低 | 容忍 2h 延迟，不做实时报价 |
+
+---
+
+## 协作约定
+
+- **TDD**：每个 task 必须先写测试再写实现
+- **频繁提交**：每个 step（写测试 / 实现 / 跑通）一个 commit
+- **commit message 格式**：`<type>(<scope>): <subject>`，type ∈ {feat, fix, test, chore, perf, refactor, docs}
+- **PR 大小**：单 PR ≤ 5 个 commit / 300 行 diff，不达标则拆
+- **代码审查**：合并前自审一次（看 diff），关键 PR（DB 迁移、Scraper、Calculator）请 superpowers:code-reviewer
+- **不要在分支上重写历史**：禁用 push --force 主分支
+
+---
+
+## 5 周排期甘特
+
+```
+Week 1 (W1) │ ▓▓▓▓▓▓▓▓▓▓ Foundation (Tasks 1-10)
+Week 2 (W2) │           ▓▓▓▓▓▓▓▓▓▓ Pricing Catalog (Tasks 11-16)
+Week 3 (W3) │                     ▓▓▓▓▓▓▓▓▓▓ Quote Engine + UI (Tasks 17-26)
+Week 4 (W4) │                               ▓▓▓▓▓▓▓▓▓▓ Scraper (Tasks 27-34)
+Week 5 (W5) │                                         ▓▓▓▓▓▓▓▓▓▓ Admin + Polish (Tasks 35-42)
+            │ Day1 ────── Day5 ────── Day10 ────── Day15 ────── Day20 ────── Day25
+```
+
+每周末做一次 milestone 验证，未达标的 task 滚到下周第一天补，不挤压后续。
+
+---
+
+**Plan 完成。共 42 个 task，覆盖 5 周 v1 MVP 的所有交付物。**
+
