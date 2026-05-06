@@ -1,0 +1,25 @@
+# docs-organizer 配置
+# 项目：ai-eval-hub
+# 由 /docs-organizer init 生成于 2026-05-06
+
+language: zh                # zh 或 en —— docs-guide.md 的语言
+
+# docs/ 内由框架/工具托管的目录，docs-organizer 不会修改
+# 如果引入 superpowers/、.vuepress/、.docusaurus/ 等再加入
+protected_dirs: []
+
+# 启用的标准目录（注释掉的会从 init 中跳过）
+enabled_dirs:
+  - prd
+  - tech
+  - design
+  - handover
+  - research
+  - reports
+  - planning
+  - archive
+  - raw-source
+
+# 标准之外的自定义目录
+extra_dirs: []
+  # - decisions           # 例：架构决策记录 ADR
