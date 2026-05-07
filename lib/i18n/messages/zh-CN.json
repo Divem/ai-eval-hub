@@ -1,0 +1,21 @@
+{
+  "landing": {
+    "title": "AI Eval Hub",
+    "subtitle": "评估你的团队需要花多少钱在 AI Coding 上",
+    "cta": "立即估算"
+  },
+  "calculator": {
+    "team_size": "团队人数",
+    "daily_tokens": "人均日 token",
+    "advanced": "高级假设",
+    "input_ratio": "Input/Output 比",
+    "working_days": "工作日",
+    "cache_hit": "缓存命中",
+    "model_tier": "模型档位"
+  },
+  "results": {
+    "monthly_cost": "月度成本",
+    "confidence": "置信度",
+    "copy_link": "复制链接"
+  }
+}

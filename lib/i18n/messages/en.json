@@ -1,0 +1,21 @@
+{
+  "landing": {
+    "title": "AI Eval Hub",
+    "subtitle": "Estimate your team's AI coding spend",
+    "cta": "Start estimating"
+  },
+  "calculator": {
+    "team_size": "Team size",
+    "daily_tokens": "Daily tokens / dev",
+    "advanced": "Advanced",
+    "input_ratio": "Input/Output ratio",
+    "working_days": "Working days",
+    "cache_hit": "Cache hit rate",
+    "model_tier": "Model tier"
+  },
+  "results": {
+    "monthly_cost": "Monthly cost",
+    "confidence": "Confidence",
+    "copy_link": "Copy link"
+  }
+}
