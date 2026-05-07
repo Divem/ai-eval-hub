@@ -106,11 +106,11 @@ export function ResultsTable() {
     },
     {
       accessorKey: "confidence",
-      header: "置信",
+      header: () => <span className="hidden sm:inline">置信</span>,
       cell: ({ getValue }) => {
         const c = getValue<"high" | "medium" | "low">();
         const dots = c === "high" ? "●●●" : c === "medium" ? "●●○" : "●○○";
-        return <span className={c === "low" ? "text-orange-500" : ""}>{dots}</span>;
+        return <span className={c === "low" ? "text-orange-500 hidden sm:inline" : "hidden sm:inline"}>{dots}</span>;
       },
     },
   ];
