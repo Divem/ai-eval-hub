@@ -21,16 +21,16 @@ export async function runQuote(req: QuoteRequestT): Promise<QuoteResultT[]> {
     try {
       switch (plan.billingModel) {
         case "per_token":
-          calcOut = calcPerToken(req, (plan.pricingJsonb as any), plan.currency);
+          calcOut = calcPerToken(req, plan.pricingJsonb as never, plan.currency);
           break;
         case "per_seat_subscription":
-          calcOut = calcPerSeat(req, (plan.pricingJsonb as any), plan.currency);
+          calcOut = calcPerSeat(req, plan.pricingJsonb as never, plan.currency);
           break;
         case "coding_plan_quota":
-          calcOut = calcCodingPlanQuota(req, (plan.pricingJsonb as any), plan.currency);
+          calcOut = calcCodingPlanQuota(req, plan.pricingJsonb as never, plan.currency);
           break;
         case "hybrid":
-          calcOut = calcHybrid(req, plan.pricingJsonb, plan.calcStrategy ?? null, plan.currency);
+          calcOut = calcHybrid(req, plan.pricingJsonb as never, plan.calcStrategy ?? null, plan.currency);
           break;
         default:
           continue;
