@@ -22,14 +22,17 @@ function getCurrency(jsonb: unknown): string {
   return (j.currency as string) ?? ((j.data as Record<string, unknown>)?.currency as string) ?? "USD";
 }
 
-export async function runVendorPipeline(vendor: typeof vendors.$inferSelect) {
+export async function runVendorPipeline(
+  vendor: typeof vendors.$inferSelect,
+  opts?: { selector?: string },
+) {
   const run = await insertScrapeRun({
     vendorId: vendor.id, url: vendor.pricingUrl ?? "", status: "success",
   });
 
   try {
     if (!vendor.pricingUrl) throw new Error("no pricing_url");
-    const { html } = await fetchPage({ url: vendor.pricingUrl });
+    const { html } = await fetchPage({ url: vendor.pricingUrl, selector: opts?.selector });
     const text = extractRelevant(html);
     const parsed = await parsePricing(text, vendor.slug, vendor.preferredParserModel);
 

@@ -5,6 +5,9 @@ import * as deepseek from "./deepseek";
 import * as openrouter from "./openrouter";
 import * as kimi from "./kimi";
 import * as alibabaBailian from "./alibaba-bailian";
+import * as baiduComate from "./baidu-comate";
+import * as trae from "./trae";
+import * as qoder from "./qoder";
 
 type VendorT = typeof vendors.$inferSelect;
 
@@ -16,4 +19,8 @@ export const adapters: Record<string, { runPipeline: (v: VendorT) => Promise<voi
   openrouter,
   kimi,
   "alibaba-bailian": alibabaBailian,
+  "baidu-comate": baiduComate,
+  trae,
+  qoder,
 };
+// 其余 7 家（tencent-cloud / volcengine / zhipu / minimax / infiniai / siliconflow / github-copilot）走 fallback，无需 export
