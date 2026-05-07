@@ -6,4 +6,5 @@
 
 | 文件 | 主题 | 最后更新 |
 |:---|:---|:---|
-| _暂无文件_ | | |
+| `2026-05-06-ai-eval-hub-v1-implementation-plan.md` | ai-eval-hub v1 实施计划（42 个 task，5 周 MVP） | 2026-05-06 |
+| `2026-05-07-testing-plan.md` | v1 测试计划与 E2E 手工测试用例 | 2026-05-07 |
