@@ -2,7 +2,26 @@
   "landing": {
     "title": "AI Eval Hub",
     "subtitle": "评估你的团队需要花多少钱在 AI Coding 上",
-    "cta": "立即估算"
+    "cta": "立即估算",
+    "hero": {
+      "title": "AI Coding 工具采购成本一目了然",
+      "subtitle": "输入团队人数和 token 量，立刻对比 16 家厂商的月度总成本",
+      "cta": "开始估算"
+    },
+    "value": {
+      "compare": {
+        "title": "异构方案统一对比",
+        "body": "订阅、按 token、Coding Plan 三种计费一键换算到月度成本"
+      },
+      "neutral": {
+        "title": "中立第三方",
+        "body": "不返佣不导购，所有报价直接抓自厂商官网"
+      },
+      "fresh": {
+        "title": "每日自动更新",
+        "body": "Vercel Cron 每日抓取，价格变动 ≥5% 进人工审批"
+      }
+    }
   },
   "calculator": {
     "team_size": "团队人数",

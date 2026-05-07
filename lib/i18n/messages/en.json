@@ -2,7 +2,26 @@
   "landing": {
     "title": "AI Eval Hub",
     "subtitle": "Estimate your team's AI coding spend",
-    "cta": "Start estimating"
+    "cta": "Start estimating",
+    "hero": {
+      "title": "AI Coding Tool Costs at a Glance",
+      "subtitle": "Enter team size and token usage to compare monthly costs across 16 vendors",
+      "cta": "Start estimating"
+    },
+    "value": {
+      "compare": {
+        "title": "Unified Comparison",
+        "body": "Subscription, per-token, and coding plan billing all converted to monthly cost"
+      },
+      "neutral": {
+        "title": "Neutral Third Party",
+        "body": "No commissions, no导购. All prices scraped directly from vendor websites"
+      },
+      "fresh": {
+        "title": "Daily Auto-Update",
+        "body": "Vercel Cron scrapes daily. Price changes ≥5% go to manual approval"
+      }
+    }
   },
   "calculator": {
     "team_size": "Team size",
