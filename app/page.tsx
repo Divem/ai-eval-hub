@@ -1,9 +1,11 @@
+import { Button } from "@/components/ui/button";
+
 export default function Home() {
   return (
     <main className="min-h-screen flex items-center justify-center">
-      <div className="text-center">
-        <h1 className="text-4xl font-bold mb-4">AI Eval Hub</h1>
-        <p className="text-muted-foreground">v1 · 评估 AI Coding 工具的团队成本</p>
+      <div className="text-center space-y-4">
+        <h1 className="text-4xl font-bold">AI Eval Hub</h1>
+        <Button>立即估算</Button>
       </div>
     </main>
   );
