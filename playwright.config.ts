@@ -12,6 +12,10 @@ export default defineConfig({
     baseURL: "http://localhost:3000",
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
+    httpCredentials: {
+      username: process.env.ADMIN_BASIC_AUTH_USER ?? "admin",
+      password: process.env.ADMIN_BASIC_AUTH_PASS ?? "test123",
+    },
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },

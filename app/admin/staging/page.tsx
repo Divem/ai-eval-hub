@@ -5,24 +5,41 @@ import { eq, desc } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
+type RowT = {
+  planId: string;
+  planName: string;
+  planSlug: string;
+  vendorNameZh: string;
+  vendorSlug: string;
+  productName: string;
+  effectiveFrom: string | null;
+  sourceUrl: string | null;
+  createdAt: Date;
+};
+
 export default async function StagingPage() {
-  const rows = await db
-    .select({
-      planId: pricingPlans.id,
-      planName: pricingPlans.name,
-      planSlug: pricingPlans.slug,
-      vendorNameZh: vendors.nameZh,
-      vendorSlug: vendors.slug,
-      productName: products.name,
-      effectiveFrom: pricingPlans.effectiveFrom,
-      sourceUrl: pricingPlans.sourceUrl,
-      createdAt: pricingPlans.createdAt,
-    })
-    .from(pricingPlans)
-    .innerJoin(products, eq(pricingPlans.productId, products.id))
-    .innerJoin(vendors, eq(products.vendorId, vendors.id))
-    .where(eq(pricingPlans.approvalStatus, "pending"))
-    .orderBy(desc(pricingPlans.createdAt));
+  let rows: RowT[] = [];
+  try {
+    rows = await db
+      .select({
+        planId: pricingPlans.id,
+        planName: pricingPlans.name,
+        planSlug: pricingPlans.slug,
+        vendorNameZh: vendors.nameZh,
+        vendorSlug: vendors.slug,
+        productName: products.name,
+        effectiveFrom: pricingPlans.effectiveFrom,
+        sourceUrl: pricingPlans.sourceUrl,
+        createdAt: pricingPlans.createdAt,
+      })
+      .from(pricingPlans)
+      .innerJoin(products, eq(pricingPlans.productId, products.id))
+      .innerJoin(vendors, eq(products.vendorId, vendors.id))
+      .where(eq(pricingPlans.approvalStatus, "pending"))
+      .orderBy(desc(pricingPlans.createdAt));
+  } catch {
+    // DB 不可用时静默回退
+  }
 
   return (
     <div className="container mx-auto py-8">

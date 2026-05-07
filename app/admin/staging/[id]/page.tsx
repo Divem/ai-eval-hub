@@ -10,29 +10,40 @@ export default async function StagingDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [plan] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, id));
-  if (!plan || plan.approvalStatus !== "pending") notFound();
 
-  const [product] = await db.select().from(products).where(eq(products.id, plan.productId));
-  const [vendor] = await db.select().from(vendors).where(eq(vendors.id, product.vendorId));
+  let plan: typeof pricingPlans.$inferSelect | undefined;
+  let product: typeof products.$inferSelect | undefined;
+  let vendor: typeof vendors.$inferSelect | undefined;
+  let previous: typeof pricingPlans.$inferSelect | undefined;
+  let latestPoint: typeof pricePoints.$inferSelect | undefined;
 
-  const [previous] = await db
-    .select()
-    .from(pricingPlans)
-    .where(and(
-      eq(pricingPlans.productId, plan.productId),
-      eq(pricingPlans.slug, plan.slug),
-      eq(pricingPlans.isCurrent, true),
-      ne(pricingPlans.id, plan.id),
-    ))
-    .limit(1);
+  try {
+    [plan] = await db.select().from(pricingPlans).where(eq(pricingPlans.id, id));
+    if (!plan || plan.approvalStatus !== "pending") notFound();
 
-  const [latestPoint] = await db
-    .select()
-    .from(pricePoints)
-    .where(eq(pricePoints.pricingPlanId, plan.id))
-    .orderBy(desc(pricePoints.capturedAt))
-    .limit(1);
+    [product] = await db.select().from(products).where(eq(products.id, plan.productId));
+    [vendor] = await db.select().from(vendors).where(eq(vendors.id, product.vendorId));
+
+    [previous] = await db
+      .select()
+      .from(pricingPlans)
+      .where(and(
+        eq(pricingPlans.productId, plan.productId),
+        eq(pricingPlans.slug, plan.slug),
+        eq(pricingPlans.isCurrent, true),
+        ne(pricingPlans.id, plan.id),
+      ))
+      .limit(1);
+
+    [latestPoint] = await db
+      .select()
+      .from(pricePoints)
+      .where(eq(pricePoints.pricingPlanId, plan.id))
+      .orderBy(desc(pricePoints.capturedAt))
+      .limit(1);
+  } catch {
+    notFound();
+  }
 
   return (
     <div className="container mx-auto py-8 max-w-4xl">
