@@ -1,5 +1,5 @@
 import {
-  pgTable, uuid, text, boolean, timestamp, jsonb, integer, numeric, date, pgEnum, uniqueIndex,
+  pgTable, uuid, text, boolean, timestamp, jsonb, integer, numeric, date, pgEnum, uniqueIndex, index,
 } from "drizzle-orm/pg-core";
 
 export const vendorCategoryEnum = pgEnum("vendor_category", [
@@ -53,6 +53,7 @@ export const products = pgTable("products", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => ({
   vendorSlugIdx: uniqueIndex("products_vendor_slug_idx").on(t.vendorId, t.slug),
+  vendorIdIdx: index("products_vendor_id_idx").on(t.vendorId),
 }));
 
 export const pricingPlans = pgTable("pricing_plans", {
@@ -77,6 +78,8 @@ export const pricingPlans = pgTable("pricing_plans", {
 }, (t) => ({
   productSlugFromIdx: uniqueIndex("pricing_plans_product_slug_from_idx")
     .on(t.productId, t.slug, t.effectiveFrom),
+  isCurrentStatusIdx: index("pricing_plans_is_current_status_idx").on(t.isCurrent, t.approvalStatus),
+  productCurrentIdx: index("pricing_plans_product_current_idx").on(t.productId, t.isCurrent),
 }));
 
 export const pricePoints = pgTable("price_points", {
@@ -86,7 +89,9 @@ export const pricePoints = pgTable("price_points", {
   pricingJsonb: jsonb("pricing_jsonb").notNull(),
   diffFromPrev: jsonb("diff_from_prev"),
   scrapeRunId: uuid("scrape_run_id"),
-});
+}, (t) => ({
+  planCapturedIdx: index("price_points_plan_captured_idx").on(t.pricingPlanId, t.capturedAt),
+}));
 
 export const scrapeRuns = pgTable("scrape_runs", {
   id: uuid("id").defaultRandom().primaryKey(),

@@ -13,9 +13,14 @@ export async function runQuote(req: QuoteRequestT): Promise<QuoteResultT[]> {
   const fx = await getLatestFxRates();
   if (!fx) throw new Error("no fx rates available");
 
+  // Parallel fetch latest points to avoid N+1
+  const latestPoints = await Promise.all(
+    plans.map((row) => getLatestPoint(row.plan.id)),
+  );
+
   const results: QuoteResultT[] = [];
-  for (const row of plans) {
-    const { plan, product, vendor } = row;
+  for (let i = 0; i < plans.length; i++) {
+    const { plan, product, vendor } = plans[i];
     let calcOut: { monthly_total_native: number; breakdown: Record<string, number>; assumptions: string[]; confidence_hint?: "high" | "medium" | "low" };
 
     try {
@@ -40,7 +45,7 @@ export async function runQuote(req: QuoteRequestT): Promise<QuoteResultT[]> {
       continue;
     }
 
-    const latestPoint = await getLatestPoint(plan.id);
+    const latestPoint = latestPoints[i];
     const confidence = calcOut.confidence_hint ?? calcConfidence(plan, latestPoint?.capturedAt);
 
     const monthlyDisplay = convertCurrency(

@@ -2,8 +2,10 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db/client";
 import { vendors, products, pricingPlans, pricePoints } from "@/lib/db/schema";
 import { and, eq, asc } from "drizzle-orm";
-import { PriceHistoryChart } from "@/components/vendor/price-history-chart";
+import dynamic from "next/dynamic";
 import { getLocale } from "next-intl/server";
+
+const PriceHistoryChart = dynamic(() => import("@/components/vendor/price-history-chart").then((m) => m.PriceHistoryChart));
 
 export default async function VendorPage({
   params,
