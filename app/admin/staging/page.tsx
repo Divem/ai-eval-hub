@@ -42,9 +42,15 @@ export default async function StagingPage() {
   }
 
   return (
-    <div className="container mx-auto py-8">
-      <h1 className="text-2xl font-bold mb-4">待审批价格变动 ({rows.length})</h1>
-      <table className="w-full border-collapse">
+    <div>
+      <header className="border-b px-6 py-10">
+        <div className="text-xs font-semibold uppercase tracking-[0.24em] text-muted-foreground">
+          Approval Queue
+        </div>
+        <h1 className="mt-4 text-3xl font-bold">待审批价格变动 ({rows.length})</h1>
+      </header>
+      <div className="p-6">
+      <table className="w-full border-collapse border text-sm">
         <thead>
           <tr className="border-b">
             <th className="text-left p-2">Vendor</th>
@@ -82,6 +88,7 @@ export default async function StagingPage() {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

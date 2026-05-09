@@ -30,6 +30,7 @@
     "input_ratio": "Input/Output 比",
     "working_days": "工作日",
     "cache_hit": "缓存命中",
+    "price_discount": "价格折扣",
     "model_tier": "模型档位"
   },
   "results": {

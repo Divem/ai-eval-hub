@@ -47,10 +47,16 @@ export default async function ScrapesPage() {
       : runs.filter((r) => r.status === "success").length / runs.length;
 
   return (
-    <div className="container mx-auto py-8">
-      <h1 className="text-2xl font-bold mb-4">抓取记录（最近 7 天）</h1>
+    <div>
+      <header className="border-b px-6 py-10">
+        <div className="text-xs font-semibold uppercase tracking-[0.24em] text-muted-foreground">
+          Scrape Audit
+        </div>
+        <h1 className="mt-4 text-3xl font-bold">抓取记录（最近 7 天）</h1>
+      </header>
+      <div className="space-y-6 p-6">
       {Object.entries(grouped).map(([slug, { name, runs }]) => (
-        <section key={slug} className="mb-6 border rounded p-4">
+        <section key={slug} className="border p-4">
           <h2 className="font-semibold flex justify-between mb-2">
             <span>{name}</span>
             <span className="text-sm text-muted-foreground">
@@ -83,6 +89,7 @@ export default async function ScrapesPage() {
           </table>
         </section>
       ))}
+      </div>
     </div>
   );
 }

@@ -16,6 +16,9 @@ export function ResultDetailDrawer({ result, onClose }: { result: QuoteResultT |
             <div className="text-2xl font-bold">
               {result.monthly_total_native.toFixed(2)} {result.native_currency}/月
             </div>
+            <div className="mt-1 text-xs text-muted-foreground">
+              {result.plan.name} · {result.plan.billing_model} · 置信度 {confidenceText(result.confidence)}
+            </div>
             {result.fx_rate_used && (
               <div className="text-xs text-muted-foreground">
                 汇率 1 {result.native_currency} = {(1 / result.fx_rate_used).toFixed(4)} ({result.fx_rate_date})
@@ -55,4 +58,10 @@ export function ResultDetailDrawer({ result, onClose }: { result: QuoteResultT |
       </DialogContent>
     </Dialog>
   );
+}
+
+function confidenceText(confidence: "high" | "medium" | "low") {
+  if (confidence === "high") return "高";
+  if (confidence === "medium") return "中";
+  return "低";
 }

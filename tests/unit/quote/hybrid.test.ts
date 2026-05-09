@@ -5,6 +5,7 @@ const baseReq = {
   team_size: 10, daily_tokens_per_dev: 80000,
   input_ratio: 0.7, output_ratio: 0.3,
   working_days_per_month: 22, cache_hit_ratio: 0.3,
+  price_discount_rate: 1,
   model_tier: "flagship_coding" as const, display_currency: "USD" as const,
 };
 

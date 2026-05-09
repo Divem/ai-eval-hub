@@ -3,8 +3,8 @@ import { z } from "zod";
 export const PerTokenSchema = z.object({
   models: z.array(z.object({
     model: z.string(),
-    input: z.number().positive(),
-    output: z.number().positive(),
+    input: z.number().nonnegative(),
+    output: z.number().nonnegative(),
     cache_read: z.number().nonnegative().optional(),
     cache_write: z.number().nonnegative().optional(),
     unit: z.literal("USD/1M tokens").or(z.literal("CNY/1M tokens")),
@@ -45,6 +45,7 @@ export const QuoteRequest = z.object({
   output_ratio: z.number().min(0).max(1).default(0.3),
   working_days_per_month: z.number().int().min(1).max(31).default(22),
   cache_hit_ratio: z.number().min(0).max(1).default(0.3),
+  price_discount_rate: z.number().min(0).max(1).default(1),
   model_tier: z.enum(["lightweight", "midrange", "flagship_coding"]).default("flagship_coding"),
   display_currency: z.enum(["USD", "CNY"]).default("CNY"),
 });
@@ -56,6 +57,10 @@ export const QuoteResult = z.object({
   plan: z.object({ slug: z.string(), name: z.string(), billing_model: z.string() }),
   monthly_total_native: z.number(),
   monthly_total_display: z.number(),
+  model_name: z.string().optional(),
+  unit_price_native: z.number().optional(),
+  unit_price_display: z.number().optional(),
+  unit_price_summary: z.string().optional(),
   native_currency: z.string(),
   fx_rate_used: z.number().optional(),
   fx_rate_date: z.string().optional(),

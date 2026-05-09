@@ -5,6 +5,7 @@ const baseReq = {
   team_size: 10, daily_tokens_per_dev: 80000,
   input_ratio: 0.7, output_ratio: 0.3,
   working_days_per_month: 22, cache_hit_ratio: 0.3,
+  price_discount_rate: 1,
   model_tier: "flagship_coding" as const, display_currency: "USD" as const,
 };
 
@@ -22,12 +23,26 @@ describe("calcPerToken", () => {
     expect(r.breakdown.input_cost).toBeCloseTo(215.6, 1);
     expect(r.breakdown.output_cost).toBeCloseTo(396, 1);
     expect(r.breakdown.cache_read_cost).toBeCloseTo(9.24, 1);
+    expect(r.model_name).toBe("claude-opus-4.7");
+    expect(r.unit_price_native).toBeCloseTo(25 * 0.7 * 0.7 + 75 * 0.3 + 2.5 * 0.7 * 0.3, 2);
+    expect(r.unit_price_summary).toBe("$25 / $75 per 1M");
   });
 
   it("scales linearly with team_size", () => {
     const r1 = calcPerToken({ ...baseReq, team_size: 1 }, opus, "USD");
     const r10 = calcPerToken({ ...baseReq, team_size: 10 }, opus, "USD");
     expect(r10.monthly_total_native).toBeCloseTo(r1.monthly_total_native * 10, 1);
+  });
+
+  it("applies price discount to standard token prices", () => {
+    const r = calcPerToken({ ...baseReq, price_discount_rate: 0.8 }, opus, "USD");
+    expect(r.monthly_total_native).toBeCloseTo((215.6 + 396 + 9.24) * 0.8, 1);
+    expect(r.breakdown.input_cost).toBeCloseTo(215.6 * 0.8, 1);
+    expect(r.breakdown.output_cost).toBeCloseTo(396 * 0.8, 1);
+    expect(r.breakdown.cache_read_cost).toBeCloseTo(9.24 * 0.8, 1);
+    expect(r.unit_price_native).toBeCloseTo((25 * 0.7 * 0.7 + 75 * 0.3 + 2.5 * 0.7 * 0.3) * 0.8, 2);
+    expect(r.unit_price_summary).toBe("$20 / $60 per 1M");
+    expect(r.assumptions.some((a) => a.includes("价格折扣 80%"))).toBe(true);
   });
 
   it("zero cache_hit means no cache discount", () => {

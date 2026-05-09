@@ -30,6 +30,7 @@
     "input_ratio": "Input/Output ratio",
     "working_days": "Working days",
     "cache_hit": "Cache hit rate",
+    "price_discount": "Price discount",
     "model_tier": "Model tier"
   },
   "results": {

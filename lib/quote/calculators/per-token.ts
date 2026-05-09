@@ -1,9 +1,13 @@
 import type { PerTokenT, QuoteRequestT } from "@/lib/quote/schemas";
+import { applyPriceDiscount, discountAssumption } from "./discount";
 
 type CalcOutput = {
   monthly_total_native: number;
   breakdown: Record<string, number>;
   assumptions: string[];
+  model_name: string;
+  unit_price_native: number;
+  unit_price_summary: string;
 };
 
 export function calcPerToken(req: QuoteRequestT, data: PerTokenT, currency: string): CalcOutput {
@@ -16,9 +20,17 @@ export function calcPerToken(req: QuoteRequestT, data: PerTokenT, currency: stri
   const tokensOut = N * D * req.output_ratio * W;
   const cacheTokens = N * D * req.input_ratio * W * req.cache_hit_ratio;
 
-  const inputCost = (tokensIn / 1_000_000) * model.input;
-  const outputCost = (tokensOut / 1_000_000) * model.output;
-  const cacheReadCost = (cacheTokens / 1_000_000) * (model.cache_read ?? model.input);
+  const discountedInput = applyPriceDiscount(model.input, req);
+  const discountedOutput = applyPriceDiscount(model.output, req);
+  const discountedCacheRead = applyPriceDiscount(model.cache_read ?? model.input, req);
+
+  const inputCost = (tokensIn / 1_000_000) * discountedInput;
+  const outputCost = (tokensOut / 1_000_000) * discountedOutput;
+  const cacheReadCost = (cacheTokens / 1_000_000) * discountedCacheRead;
+  const blendedUnitPrice =
+    discountedInput * req.input_ratio * (1 - req.cache_hit_ratio)
+    + discountedOutput * req.output_ratio
+    + discountedCacheRead * req.input_ratio * req.cache_hit_ratio;
 
   const total = inputCost + outputCost + cacheReadCost;
 
@@ -29,11 +41,15 @@ export function calcPerToken(req: QuoteRequestT, data: PerTokenT, currency: stri
       output_cost: round2(outputCost),
       cache_read_cost: round2(cacheReadCost),
     },
+    model_name: model.model,
+    unit_price_native: round4(blendedUnitPrice),
+    unit_price_summary: `${formatUnitPrice(discountedInput, currency)} / ${formatUnitPrice(discountedOutput, currency)} per 1M`,
     assumptions: [
       `按模型 ${model.model} 计价`,
       `Input/Output ${(req.input_ratio * 100).toFixed(0)}/${(req.output_ratio * 100).toFixed(0)}`,
       `工作日 ${W} 天，缓存命中 ${(req.cache_hit_ratio * 100).toFixed(0)}%`,
-    ],
+      discountAssumption(req),
+    ].filter(Boolean) as string[],
   };
 }
 
@@ -51,4 +67,13 @@ function pickModel(data: PerTokenT, tier: QuoteRequestT["model_tier"]) {
 
 function round2(n: number) {
   return Math.round(n * 100) / 100;
+}
+
+function round4(n: number) {
+  return Math.round(n * 10000) / 10000;
+}
+
+function formatUnitPrice(value: number, currency: string) {
+  const symbol = currency === "CNY" ? "¥" : currency === "USD" ? "$" : `${currency} `;
+  return `${symbol}${Number.isInteger(value) ? value : Number(value.toFixed(4))}`;
 }

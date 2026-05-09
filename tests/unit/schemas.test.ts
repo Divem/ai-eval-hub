@@ -12,6 +12,11 @@ describe("PerTokenSchema", () => {
       models: [{ model: "x", input: -1, output: 75, unit: "USD/1M tokens" }]
     }).success).toBe(false);
   });
+  it("accepts free token models", () => {
+    expect(PerTokenSchema.safeParse({
+      models: [{ model: "hunyuan-lite", input: 0, output: 0, unit: "CNY/1M tokens" }]
+    }).success).toBe(true);
+  });
 });
 
 describe("QuoteRequest", () => {
@@ -20,8 +25,16 @@ describe("QuoteRequest", () => {
     expect(r.input_ratio).toBe(0.7);
     expect(r.working_days_per_month).toBe(22);
     expect(r.cache_hit_ratio).toBe(0.3);
+    expect(r.price_discount_rate).toBe(1);
   });
   it("rejects team_size 0", () => {
     expect(QuoteRequest.safeParse({ team_size: 0, daily_tokens_per_dev: 80000 }).success).toBe(false);
+  });
+  it("rejects invalid price discount", () => {
+    expect(QuoteRequest.safeParse({
+      team_size: 10,
+      daily_tokens_per_dev: 80000,
+      price_discount_rate: 1.1,
+    }).success).toBe(false);
   });
 });

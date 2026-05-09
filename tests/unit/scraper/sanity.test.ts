@@ -19,6 +19,11 @@ describe("sanityCheck per_token", () => {
     expect(sanityCheck(cur as never, prev as never).ok).toBe(true);
   });
 
+  it("accepts official free token models", () => {
+    const cur = { billing_model: "per_token", data: { models: [{ model: "hunyuan-lite", input: 0, output: 0, unit: "CNY/1M tokens" }] } };
+    expect(sanityCheck(cur as never, null).ok).toBe(true);
+  });
+
   it("rejects per_seat > $10000", () => {
     const cur = { billing_model: "per_seat_subscription", data: { monthly_per_seat: 12000, currency: "USD", included_quota: "x" } };
     expect(sanityCheck(cur as never, null).ok).toBe(false);

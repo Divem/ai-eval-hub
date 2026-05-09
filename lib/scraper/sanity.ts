@@ -18,7 +18,7 @@ export function sanityCheck(current: unknown, previous: unknown | null): SanityR
     for (const m of models) {
       const input = m.input as number;
       const output = m.output as number;
-      if (input <= 0 || output <= 0) return { ok: false, reason: `${m.model}: non-positive price` };
+      if (input < 0 || output < 0) return { ok: false, reason: `${m.model}: negative price` };
       const prevModel = findModel(prevModels, m.model as string);
       if (prevModel) {
         if (input >= (prevModel.input as number) * 100) return { ok: false, reason: `${m.model}: input price 100x spike` };
